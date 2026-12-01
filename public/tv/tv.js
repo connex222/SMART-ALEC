@@ -107,6 +107,7 @@
   }
   const setting = patch => send('room:settings', {patch});
   $('set-quick').addEventListener('click', () => setting({quickGame: !state.settings.quickGame}));
+  $('first-game').addEventListener('click', () => setting({quickGame: true, timerSpeed: 'sociable', guidedIntros: true, level: 'family'}));
   const PACE_ORDER = ['sociable', 'relaxed', 'normal'];
   const PACE_TEXT = {sociable: 'Sociable: time to react after big moments (recommended)', relaxed: 'Leisurely: lots of time, a chat after every turn (longer games)', normal: 'Brisk: quick-fire, no chat pauses'};
   $('set-relaxed').addEventListener('click', () => setting({timerSpeed: PACE_ORDER[(PACE_ORDER.indexOf(state.settings.timerSpeed || 'sociable') + 1) % PACE_ORDER.length]}));
@@ -137,6 +138,9 @@
     if (prev?.phase !== 'lobby') AlecVoice.say(prev?.phase === 'over' ? 'play-again' : 'welcome');
     else if (state.players.length > prev.players.length) AlecVoice.say('join');
     const s = state.settings;
+    const firstGame = s.quickGame && s.timerSpeed === 'sociable' && s.guidedIntros && s.level === 'family';
+    $('first-game').setAttribute('aria-pressed', String(Boolean(firstGame)));
+    $('first-game').textContent = firstGame ? 'First game with friends ✓' : 'First game with friends';
     $('set-quick').setAttribute('aria-pressed', String(s.quickGame));
     $('set-pace-label').textContent = PACE_TEXT[s.timerSpeed] || PACE_TEXT.sociable;
     $('set-relaxed').classList.toggle('on', s.timerSpeed !== 'normal');
@@ -266,6 +270,18 @@
         const rad = n > 1 ? (n > 4 ? 63 : 46) : 0;
         const g = pieceFor(p);
         g.setAttribute('transform', `translate(${x + Math.cos(ang) * rad}, ${y + Math.sin(ang) * rad})`);
+        const featured = list.find(person => person.id === state.board.activeId) || list[0];
+        g.style.display = n > 4 && p !== featured ? 'none' : '';
+        g.querySelector('.occupancy')?.remove();
+        if (n > 4 && p === featured) {
+          g.setAttribute('transform', `translate(${x}, ${y})`);
+          const badge = svgEl('g', {class:'occupancy'});
+          badge.appendChild(svgEl('circle', {cx:30, cy:-24, r:19, fill:'#fff3b0', stroke:'#171b32', 'stroke-width':3}));
+          const count = svgEl('text', {x:30, y:-16, 'text-anchor':'middle', 'font-size':24, fill:'#171b32'});
+          count.textContent = n;
+          badge.appendChild(count);
+          g.appendChild(badge);
+        }
         g.classList.toggle('active', p.id === state.board.activeId);
       });
     }
@@ -286,7 +302,7 @@
       SA.sfx('sfx-hop', 0.5);
       i += 1;
       if (i < move.path.length) animating = {playerId: id, timer: setTimeout(stepOn, HOP_MS)};
-      else animating = {playerId: id, timer: setTimeout(() => { shown.delete(id); animating = null; placePieces(); showTurnFocus(id, move.to); }, 300)};
+      else animating = {playerId: id, timer: setTimeout(() => { shown.delete(id); animating = null; placePieces(); }, 300)};
     };
     animating = {playerId: id, timer: setTimeout(stepOn, 250)};
   }
@@ -305,6 +321,9 @@
       panel.setAttribute('aria-live', 'polite');
       $('screen-game').appendChild(panel);
     }
+    const direction = state.board.step === 'direction';
+    const landing = state.board.step === 'landed';
+    panel.classList.toggle('route-focus', direction || landing);
     panel.replaceChildren();
     const who = el('div', 'turn-focus-person');
     const img = SA.avatarEl(av(p.avatarId), 'think', 170);
@@ -314,14 +333,42 @@
     const meta = kind ? null : catMeta(space.type);
     tile.style.setProperty('--focus-tile', kind ? '#f5b700' : meta?.colour || '#3d80da');
     tile.append(el('span', null, 'SPACE ' + (index + 1)), el('b', null, kind?.short || space.name));
+    if (direction) {
+      tile.querySelector('span').textContent = 'CHOOSE A DESTINATION';
+      tile.querySelector('b').textContent = [...new Set(state.board.moveOptions.map(o => layout.spaces[o.target].name))].join(' or ');
+    }
     panel.append(who, tile);
+    if (landing) {
+      const nearby = [-1, 0, 1].map(offset => (index + offset + layout.size) % layout.size);
+      const xs = nearby.map(i => positions[i][0]), ys = nearby.map(i => positions[i][1]);
+      const left = Math.min(...xs) - 60, top = Math.min(...ys) - 60;
+      const width = Math.max(...xs) + 60 - left, height = Math.max(...ys) + 60 - top;
+      const detail = svgEl('svg', {viewBox: [left, top, width, height].join(' '),
+        width: width * 1.4, height: height * 1.4, 'aria-label':'Landing space and neighbours'});
+      for (const i of nearby) detail.appendChild(svgEl('use', {href:'#space-' + i}));
+      panel.appendChild(detail);
+    }
+    const others = state.players.filter(other => other.id !== p.id && other.position === index);
+    if (others.length) {
+      const strip = el('div', 'occupants');
+      for (const other of others) {
+        const item = el('span');
+        item.append(SA.avatarEl(av(other.avatarId), 'think', 46), document.createTextNode(other.name));
+        strip.appendChild(item);
+      }
+      panel.appendChild(strip);
+    }
     panel.classList.add('visible');
     clearTimeout(focusTimer);
-    focusTimer = setTimeout(() => panel.classList.remove('visible'), 2400);
+    if (!direction && !landing) focusTimer = setTimeout(() => panel.classList.remove('visible'), 2400);
   }
   function focusOnNewTurn(b) {
-    if (b.step !== 'turn') return;
-    const key = b.turnNo + ':' + b.activeId;
+    if (!['turn', 'direction', 'landed'].includes(b.step)) {
+      $('turn-focus')?.classList.remove('visible');
+      focusKey = '';
+      return;
+    }
+    const key = [b.turnNo, b.step, b.activeId].join(':');
     if (focusKey === key) return;
     focusKey = key;
     const p = playerById(b.activeId);
@@ -427,10 +474,23 @@
 
   function renderCard() {
     const b = state.board, card = $('card'), q = b.question;
+    // Chat pause: a bar along the bottom, with how many phones are ready.
+    const chatting = b.step === 'turnEnd' && Boolean(b.chat);
+    $('chatbar').hidden = !chatting;
+    if (chatting) {
+      $('chat-text').textContent = b.banner?.text || 'What a moment!';
+      $('chat-ready').textContent = b.chat.ready ? `${b.chat.ready} of ${b.chat.needed} needed tapped "We're ready" on their phones` : 'Tap "We\'re ready" on your phones when you want to carry on';
+    }
     if (b.step === 'minigame' || b.step === 'showdown') {
       $('overlay').hidden = false;
       card.classList.add('noggin');
       NogginTV.render(card, state, avatars);
+      if (b.awaitingStart) {
+        const start = el('button', 'btn btn-gold', 'Start activity');
+        start.disabled = b.paused;
+        start.addEventListener('click', () => send('game:start-activity'));
+        card.querySelector('.card-body')?.appendChild(start);
+      }
       const duel = b.showdown;
       if (duel?.kind === 'bid' && duel.phase === 'review') {
         const row = el('div', 'judge-row');
@@ -443,13 +503,14 @@
       return;
     }
     card.classList.remove('noggin');
-    if (b.step === 'miniResult' && b.miniResult) {
+    if ((b.step === 'miniResult' || chatting) && b.miniResult) {
       $('overlay').hidden = false;
       card.replaceChildren();
       const head = el('div', 'card-head noggin-head');
       head.append(el('span', 'cat-name', b.miniResult.title), el('span', 'noggin-type', b.miniResult.kind === 'showdown' ? 'Showdown result' : 'Mini-game result'));
       const body = el('div', 'card-body');
       body.appendChild(el('p', 'special-text', b.miniResult.text));
+      for (const line of b.miniResult.highlights || []) body.appendChild(el('p', 'social-highlight', line));
       const list = el('div', 'predictions');
       for (const [pid, n] of Object.entries(b.miniResult.awards || {})) {
         const chip = el('span', 'prediction');
@@ -460,15 +521,8 @@
       card.append(head, body);
       return;
     }
-    const steps = ['risk', 'question', 'reveal', 'steal', 'group', 'groupReveal', 'special', 'predict', 'final', 'finalResult'];
-    // Chat pause: a bar along the bottom, with how many phones are ready.
-    const chatting = b.step === 'turnEnd' && Boolean(b.chat);
-    $('chatbar').hidden = !chatting;
-    if (chatting) {
-      $('chat-text').textContent = b.banner?.text || 'What a moment!';
-      $('chat-ready').textContent = b.chat.ready ? `${b.chat.ready} of ${b.chat.needed} needed tapped "We're ready" on their phones` : 'Tap "We\'re ready" on your phones when you want to carry on';
-    }
-    const showIt = steps.includes(b.step) && !(b.step === 'special' && !b.special);
+    const steps = ['risk', 'reading', 'question', 'reveal', 'steal', 'group', 'groupReveal', 'special', 'predict', 'final', 'finalResult'];
+    const showIt = (chatting && q?.revealed) || (steps.includes(b.step) && !(b.step === 'special' && !b.special));
     $('overlay').hidden = !showIt;
     $('overlay').classList.toggle('final-backdrop', ['predict', 'final', 'finalResult'].includes(b.step));
     if (!showIt) { card.dataset.key = ''; return; }
@@ -478,11 +532,11 @@
     if (b.step === 'risk') {
       card.appendChild(cardHead(q.category, q.forId));
       body.append(el('p', 'special-text', b.banner?.text || ''), el('p', 'special-sub', 'Choosing on their phone…'));
-    } else if (['question', 'reveal', 'steal', 'group', 'groupReveal'].includes(b.step) && q) {
+    } else if ((chatting || ['reading', 'question', 'reveal', 'steal', 'group', 'groupReveal'].includes(b.step)) && q) {
       const titles = {steal: 'Up for grabs!', lightning: 'Lightning Round', freeforall: 'Free-for-All', showdown: 'Showdown', jackpot: 'Pot Luck Jackpot', double: 'Double or Nothing'};
       card.appendChild(cardHead(q.category, q.forId, titles[q.kind] ? `${titles[q.kind]} · ${catMeta(q.category).name}` : null));
       // Present the question as a broadcast moment, and clearly signal the reveal.
-      body.appendChild(el('p', 'question-status' + (q.revealed ? ' is-reveal' : ''), q.revealed ? 'ANSWER REVEAL' : 'QUESTION LIVE'));
+      body.appendChild(el('p', 'question-status' + (q.revealed ? ' is-reveal' : ''), q.revealed ? 'ANSWER REVEAL' : b.step === 'reading' ? 'READ TOGETHER' : b.step === 'reveal' ? 'BONUS STEAL COMING UP' : b.step === 'question' && q.answers[q.forId] ? 'LAST CHANCE TO PLAY ALONG' : 'QUESTION LIVE'));
       const questionText = el('p', 'q-text', q.text || '');
       if ((q.text || '').length > 135) questionText.classList.add('q-text-long');
       body.appendChild(questionText);
@@ -508,7 +562,7 @@
         for (const id of q.along) row.appendChild(SA.avatarEl(av(playerById(id)?.avatarId), 'think', 52));
         body.appendChild(row);
       }
-      if (q.revealed && q.resultText && (b.step === 'groupReveal' || b.step === 'reveal')) body.appendChild(el('p', 'reveal-answer', q.resultText));
+      if (q.resultText && (chatting || b.step === 'groupReveal' || b.step === 'reveal')) body.appendChild(el('p', 'reveal-answer', q.resultText));
     } else if (b.step === 'special' && b.special) {
       card.appendChild(cardHead(null, b.activeId, layout.specials.find(s => s.id === b.special.type)?.name, true));
       const img = el('img', 'special-emblem');
@@ -560,7 +614,7 @@
     const t = $('timer');
     const m = b?.minigame, duel = b?.showdown;
     const deadline = m ? (m.phase === 'intro' ? m.introUntil : m.deadline) : duel ? duel.deadline : b?.deadline;
-    if (!b || state.phase !== 'board' || !TIMED.has(b.step) || !deadline || b.paused) { t.hidden = true; return; }
+    if (!b || state.phase !== 'board' || !TIMED.has(b.step) || !deadline || b.paused || b.awaitingStart) { t.hidden = true; return; }
     if (clockFor !== deadline) { clockFor = deadline; clockStart = Math.min(SA.now(), deadline); }
     const total = (m || duel) ? deadline - clockStart : deadline - b.stepStartedAt;
     const left = Math.max(0, deadline - SA.now());
@@ -702,6 +756,8 @@
     renderCard();
     renderHost();
     $('paused').hidden = !b.paused;
+    $('paused').classList.toggle('held', b.pauseKind === 'host' && state.hostOnline);
+    $('screen-game').classList.toggle('discussing', Boolean(b.chat));
     $('paused-text').textContent = !state.hostOnline ? 'Waiting for the TV to reconnect.' : b.pauseKind === 'restored' ? 'Your saved game is back! Press Resume (or Space) when everyone has rejoined.' : 'Press resume when everyone is ready.';
     $('btn-pause').textContent = b.paused ? 'Resume' : 'Pause';
     sounds(b, prev?.board);

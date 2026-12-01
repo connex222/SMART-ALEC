@@ -367,6 +367,9 @@ test('leisurely turns keep questions and answers visible, and only the host can 
   assert.throws(() => engine.hostNextTurn(r, rolledAt + 10000), {code: 'STEP'});
   const question = Q.get(r.board.question.id);
   engine.answer(r, 'p0', {choice: question.correct}, rolledAt + 11000);
+  assert.equal(r.board.step, 'question');
+  assert.equal(r.board.deadline, rolledAt + 19000);
+  engine.tick(r, r.board.deadline, seq());
   assert.equal(r.board.step, 'reveal');
   assert.equal(r.board.deadline - r.board.stepStartedAt, 8500);
   engine.tick(r, r.board.deadline, seq());
@@ -441,24 +444,25 @@ function oneQuestion(r, right) {
   engine.choose(r, 'p0', {option: 'safe'}, now, seq());
   const q = Q.get(r.board.question.id);
   engine.answer(r, 'p0', {choice: right ? q.correct : (q.correct + 1) % q.opts.length}, now + 500);
+  if (r.board.step === 'question') engine.tick(r, r.board.deadline, seq());
   engine.tick(r, r.board.deadline, seq());               // reveal ends
   if (r.board.step === 'steal') engine.tick(r, r.board.deadline, seq());
   if (r.board.step === 'groupReveal') engine.tick(r, r.board.deadline, seq());
   return r.board;
 }
 
-test('Sociable pace: a chat pause after a big moment, none after an ordinary turn', () => {
+test('Sociable pace: longer chat after a big moment, shorter chat after an ordinary turn', () => {
   const won = oneQuestion(room(3, {timerSpeed: 'sociable'}), true);    // wins a new token
   assert.equal(won.step, 'turnEnd');
   assert.ok(won.chat);
-  assert.equal(won.deadline - won.stepStartedAt, engine.PACE.sociable.chat);
+  assert.equal(won.deadline - won.stepStartedAt, engine.PACE.sociable.bigChat);
   const quiet = room(3, {timerSpeed: 'sociable'});
   quiet.players.forEach(p => { p.socketId = null; });                 // nobody to steal it
   quiet.players[0].socketId = 's0';
   const b = oneQuestion(quiet, false);
   assert.equal(b.step, 'turnEnd');
-  assert.equal(b.chat, null);
-  assert.equal(b.deadline - b.stepStartedAt, engine.T.TURN_END);
+  assert.ok(b.chat);
+  assert.equal(b.deadline - b.stepStartedAt, engine.PACE.sociable.chat);
 });
 
 test('Brisk pace never pauses for a chat', () => {
@@ -498,4 +502,52 @@ test('authorised TV host can return an unfinished game to the same lobby', () =>
   assert.equal(room.players[0].ready,false,'Lobby readiness reset');
   assert.equal(room.players[0].position,undefined,'Board position cleared');
   assert.equal(room.players[0].brains,undefined,'Scoring cleared');
+});
+
+test('play-along waits for the last connected phone and a missed answer stays secret through the steal', () => {
+  const r = room(4, {timerSpeed: 'sociable'});
+  const now = toTurn(r);
+  const item = Q.ALL[0];
+  r.board.step = 'question';
+  r.board.deadline = now + 25000;
+  r.board.question = {kind:'turn', category:item.category, id:item.id, mode:'choice', forId:'p0', answers:{}, revealed:false};
+  engine.answer(r, 'p0', {choice:(item.correct + 1) % item.opts.length}, now + 100);
+  assert.equal(r.board.step, 'question');
+  assert.equal(r.board.deadline, now + 8100);
+  engine.answer(r, 'p1', {choice:item.correct}, now + 200);
+  engine.tick(r, now + 8100);
+  assert.equal(r.board.step, 'reveal');
+  for (const viewer of [null,'p0','p1','p2']) {
+    const q = engine.publicBoard(r, viewer === null, viewer).question;
+    assert.equal(q.revealed, false);
+    assert.equal(q.answer, undefined);
+    assert.equal(q.correct, undefined);
+    assert.equal(q.answers.p0.correct, undefined);
+  }
+  engine.tick(r, r.board.deadline);
+  assert.equal(r.board.step,'steal');
+  assert.equal(engine.publicBoard(r,true).question.answer,undefined);
+  assert.throws(() => engine.answer(r,'p1',{choice:0},r.board.stepStartedAt), {code:'DONE'});
+  engine.tick(r, r.board.deadline);
+  assert.equal(engine.publicBoard(r,true).question.answer,item.answer);
+  engine.tick(r, r.board.deadline);
+  assert.equal(r.board.step,'turnEnd');
+  assert.equal(engine.publicBoard(r,true).question.answer,item.answer);
+});
+
+test('a first briefing waits for the host and preserves the full activity clock', () => {
+  for (const id of ['close-call','caption-this','buzzer']) {
+    const r = room(4, {timerSpeed:'sociable',guidedIntros:true});
+    const now = toTurn(r);
+    engine.debugStart(r,id,now,seq());
+    assert.equal(r.board.awaitingStart,true);
+    engine.tick(r,now+90000);
+    const game = r.board.minigame || r.board.showdown;
+    assert.equal(game.phase,'intro');
+    engine.startActivity(r,now+90000);
+    assert.notEqual(game.phase,'intro');
+    assert.ok(game.deadline > now+90000);
+    engine.debugStart(r,id,now+100000,seq());
+    assert.equal(r.board.awaitingStart,false);
+  }
 });

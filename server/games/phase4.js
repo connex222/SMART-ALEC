@@ -165,6 +165,14 @@ function makeVoting(room,now,rng=crypto.randomInt){
 }
 function finishVoting(room,now,finishTurn){
  const m=room.board.minigame;if(!m)return;
+ const votes = Object.values(m.voters);
+ const entries = (m.optionOwners || []).map((entry,index) => ({...entry, count:votes.filter(v => v === index).length})).filter(e => e.owner && e.count);
+ const most = Math.max(0,...entries.map(e => e.count));
+ m.highlights = entries.filter(e => e.count === most).map(e => {
+   const name = room.players.find(p => p.id === e.owner).name;
+   return m.id === 'caption-this' ? `“${e.text}” — ${name} (${e.count} ${e.count === 1 ? 'vote' : 'votes'})` : `“${e.text}” — ${name} fooled ${e.count} ${e.count === 1 ? 'player' : 'players'}.`;
+ });
+ if(m.id==='fib-factory') m.highlights.unshift(`The true answer was ${m.secret.answer}.`);
  if(m.id==='caption-this'){
   for(const choice of Object.values(m.voters)){
    const owner=m.optionOwners[choice]?.owner;if(owner)m.scores[owner]++;
@@ -188,6 +196,7 @@ function finishMajorityRound(room,now,finishTurn,rng=crypto.randomInt){
   if(biggest)for(const [id,a] of Object.entries(m.answers))if(counts[a.value]===biggest)m.scores[id]++;
   m.lastResult={question:m.question,winningOptions:counts.map((n,i)=>n===biggest&&biggest?i:-1).filter(i=>i>=0),totals:counts};
   // A real results beat: players can see the votes and discuss them before continuing.
+  m.highlights = [m.question, ...m.display.options.map((option,i) => `${option} · ${counts[i]} ${counts[i] === 1 ? 'vote' : 'votes'}`)];
   m.revealFinal=m.round>=m.totalRounds;
   setPhase(room,'reveal',now,6);
 }

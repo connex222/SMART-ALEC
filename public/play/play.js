@@ -208,6 +208,7 @@
         box.append(safe, smart);
         return [el('h2', null, catMeta(q.category)?.name || ''), box];
       }
+      case 'reading': return watch('Read together', q.text);
       case 'question': {
         if (q.forId !== p.id) {
           if (!['turn', 'jackpot'].includes(q.kind) || !q.options) return watch(`${active} is answering`, 'Watch the TV.');
@@ -344,9 +345,18 @@
     soften($('panel'));
   }
 
+  $('hold-game').addEventListener('click', () => send(state.board.paused ? 'game:resume' : 'game:pause'));
+  $('host-continue').addEventListener('click', () => send(state.board.awaitingStart ? 'game:start-activity' : 'game:next-turn'));
   function renderGame() {
     show('game');
     meBar();
+    const board = state.board;
+    $('host-controls').hidden = state.vipId !== state.you;
+    $('hold-game').textContent = board.paused ? 'Resume game' : 'Hold here';
+    $('host-continue').hidden = board.paused || !(board.awaitingStart || board.chat);
+    $('host-continue').textContent = board.awaitingStart ? 'Start activity' : 'Next turn';
+    $('panel').inert = board.paused;
+    $('game-banner').textContent = board.paused ? 'Game on hold.' : board.awaitingStart ? 'Read the rules together. The host starts the activity.' : '';
     if (['minigame', 'showdown'].includes(state.board.step)) { renderNoggin(); return; }
     const sig = panelSignature();
     // Keep the typing box intact while the same question is open.
@@ -368,7 +378,7 @@
     const b = state?.board, t = $('phone-timer');
     const m = b?.minigame, duel = b?.showdown;
     const deadline = m ? (m.phase === 'intro' ? m.introUntil : m.deadline) : duel ? duel.deadline : b?.deadline;
-    if (!b || state.phase !== 'board' || !deadline || b.paused || ['moving', 'landed', 'turnEnd', 'reveal', 'groupReveal', 'finalResult', 'intro', 'miniResult'].includes(b.step)) { t.hidden = true; return; }
+    if (!b || state.phase !== 'board' || !deadline || b.paused || b.awaitingStart || ['reading', 'moving', 'landed', 'turnEnd', 'reveal', 'groupReveal', 'finalResult', 'intro', 'miniResult'].includes(b.step)) { t.hidden = true; return; }
     if (clockFor !== deadline) { clockFor = deadline; clockStart = Math.min(SA.now(), deadline); }
     const total = (m || duel) ? deadline - clockStart : deadline - b.stepStartedAt, left = Math.max(0, deadline - SA.now());
     t.hidden = false;

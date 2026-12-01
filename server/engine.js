@@ -86,6 +86,7 @@ function start(room, now = Date.now(), rng = crypto.randomInt) {
 function beginTurn(room, now) {
   const g = b(room);
   g.turnNo += 1;
+  g.miniResult = null;
   g.dice = null; g.moveOptions = null; g.move = null; g.question = null; g.special = null; g.final = null;
   const p = player(room, g.activeId);
   const canFinal = p.tokens.length >= required(room);
@@ -201,14 +202,28 @@ function chooseRisk(room, option, now, rng) {
   if (!['safe', 'smart'].includes(option)) fail('OPTION', 'Choose Play Safe or Go Smart.');
   g.question.mode = option === 'smart' ? 'typed' : 'choice';
   g.question.id = Q.pick(room, g.question.category, rng);
-  setStep(room, 'question', now, Math.round((option === 'smart' ? T.ANSWER_TYPED : T.ANSWER_CHOICE) * slow(room)));
+  openQuestion(room, now);
   banner(room, option === 'smart' ? `${nameOf(room, g.activeId)} goes SMART. No options!` : `${nameOf(room, g.activeId)} plays it safe.`);
 }
 
 function askDirect(room, kind, category, mode, now, rng) {
   const g = b(room);
   g.question = {kind, category, id: Q.pick(room, category, rng), mode, forId: g.activeId, answers: {}, revealed: false};
-  setStep(room, 'question', now, Math.round((mode === 'typed' ? T.ANSWER_TYPED : T.ANSWER_CHOICE) * slow(room)));
+  openQuestion(room, now);
+}
+
+function openQuestion(room, now, read = true) {
+  const q = room.board.question;
+  const item = Q.get(q.id);
+  const words = [item.q, ...(q.mode === 'choice' ? item.opts : [])].join(' ').trim().split(/\s+/).length;
+  if (read && room.settings.timerSpeed !== 'normal' && words >= 32) {
+    return setStep(room, 'reading', now, 5000);
+  }
+  setStep(room, 'question', now, Math.round((q.mode === 'typed' ? T.ANSWER_TYPED : T.ANSWER_CHOICE) * slow(room)));
+}
+
+function awaitingPlayAlong(room, q) {
+  return room.players.some(p => p.socketId && p.id !== q.forId && !q.along?.[p.id]);
 }
 
 function answerQuestion(room, id, payload, now) {
@@ -228,6 +243,11 @@ function answerQuestion(room, id, payload, now) {
     correct = choice === view.correct;
     q.answers[id] = {choice, correct, at: now};
   }
+  if (room.settings.timerSpeed !== 'normal' && ['turn', 'jackpot'].includes(q.kind) && awaitingPlayAlong(room, q)) {
+    g.deadline = Math.min(g.deadline, now + 8000);
+    g.version++;
+    return;
+  }
   revealQuestion(room, now);
 }
 
@@ -246,13 +266,14 @@ function answerAlong(room, id, payload, now) {
   if (!Number.isInteger(choice) || choice < 0 || choice >= view.opts.length) fail('INPUT', 'Pick A, B, C or D.');
   q.along[id] = {choice, correct: choice === view.correct, at: now};
   b(room).version += 1;
+  if (q.answers[q.forId] && !awaitingPlayAlong(room, q)) revealQuestion(room, now);
 }
 
 function revealQuestion(room, now) {
   const g = b(room), q = g.question, p = player(room, q.forId);
-  q.revealed = true;
   const a = q.answers[p.id];
   const correct = Boolean(a && a.correct);
+  q.revealed = correct || !['turn', 'jackpot'].includes(q.kind);
   q.result = correct ? 'right' : (a ? 'wrong' : 'timeout');
   // Learn the question's real difficulty: the active player's answer (a timeout
   // counts as wrong) and everyone's play-along answers.
@@ -483,6 +504,7 @@ function startMinigame(room, now, rng) {
   const category = MINI_CATEGORIES[rng(MINI_CATEGORIES.length)];
   g.seenGames = g.seenGames || [];
   (category === 'speed' || category === 'brain' ? phase3 : phase4).start(room, category, now, rng);
+  holdFirstBriefing(room, g.minigame.id);
   g.seenGames.push(g.minigame.id); g.lastGame = g.minigame.id;
   g.question = null;
   g.version += 1;
@@ -493,6 +515,7 @@ function startShowdown(room, opponentId, now, rng) {
   syncSparks(room);
   g.landing = NOGGIN_KINDS[rng(NOGGIN_KINDS.length)];
   phase5.start(room, 'corner', now, opponentId, rng);
+  holdFirstBriefing(room, g.showdown.kind);
   g.version += 1;
   banner(room, `Showdown: ${g.showdown.title}! ${nameOf(room, g.activeId)} v ${nameOf(room, opponentId)}.`, 'big');
 }
@@ -520,14 +543,40 @@ function finishNoggin(room, now, winners, game, kind) {
     for (const id of won) give(id, BRAINS.MINIGAME_WIN);
     text = won.length ? `${game.title}: ${won.map(id => nameOf(room, id)).join(' & ')} win${won.length === 1 ? 's' : ''} ${BRAINS.MINIGAME_WIN} Brains!` : `${game.title}: no winner this time.`;
   }
-  g.miniResult = {kind, title: game.title, text, awards};
+  g.miniResult = {kind, title: game.title, text, awards, highlights: game.highlights || []};
   banner(room, text, won.length ? 'good' : 'bad');
   bigMoment(room);
   setStep(room, 'miniResult', now, pace(room).mini);
 }
 const finishMinigameFor = game => (room, now, text, winners) => finishNoggin(room, now, winners, game, 'minigame');
 const finishShowdownFor = game => (room, now, text, winners) => finishNoggin(room, now, winners, game, 'showdown');
+function holdFirstBriefing(room, id) {
+  const g = room.board;
+  g.briefedGames ||= [];
+  if (!room.settings.guidedIntros || g.briefedGames.includes(id)) return;
+  g.briefedGames.push(id);
+  g.awaitingStart = true;
+}
+
+function startActivity(room, now) {
+  const g = room.board;
+  if (!g.awaitingStart) fail('STEP', 'This activity has already started.');
+  const m = g.minigame || g.showdown;
+  const delta = now - (m.introUntil || m.openAt);
+  for (const key of ['deadline', 'openAt', 'introUntil', 'hardStop', 'stageStarted', 'startedAt']) {
+    if (Number.isFinite(m[key])) m[key] += delta;
+  }
+  for (const key of ['readyAt', 'flashEndsAt', 'revealAt']) {
+    if (Number.isFinite(m.display?.[key])) m.display[key] += delta;
+  }
+  g.deadline = m.deadline;
+  g.awaitingStart = false;
+  nogginTick(room, now, crypto.randomInt);
+  g.version++;
+}
+
 function nogginTick(room, now, rng) {
+  if (room.board.awaitingStart) return false;
   const g = b(room);
   if (g.step === 'showdown' && g.showdown) return phase5.tick(room, now, finishShowdownFor(g.showdown)) || false;
   if (g.step === 'minigame' && g.minigame) {
@@ -557,11 +606,13 @@ function debugStart(room, what, now = Date.now(), rng = crypto.randomInt) {
     g.landing = kinds[what];
     const other = room.players.find(p => p.id !== g.activeId);
     phase5.start(room, 'corner', now, other.id, rng);
+    holdFirstBriefing(room, what);
     return;
   }
   const spec = phase3.SPECS[what] || phase4.SPECS[what];
   if (!spec) fail('GAME', 'Unknown game.');
   (phase4.SPECS[what] ? phase4 : phase3).start(room, spec.category, now, rng, what);
+  holdFirstBriefing(room, what);
 }
 function cheer(room, id, targetId) { return phase5.cheer(room, id, targetId); }
 function decideBid(room, accept, now = Date.now()) {
@@ -671,6 +722,7 @@ function choose(room, id, payload = {}, now = Date.now(), rng = crypto.randomInt
 
 function answer(room, id, payload = {}, now = Date.now()) {
   const step = b(room).step;
+  if (['question','steal','group'].includes(step) && now > b(room).deadline) fail('LATE', 'Time is up.');
   if (step === 'question') return b(room).question.forId === id ? answerQuestion(room, id, payload, now) : answerAlong(room, id, payload, now);
   if (step === 'steal' || step === 'group') return answerGroup(room, id, payload, now);
   if (step === 'final') return answerFinal(room, id, payload, now);
@@ -687,6 +739,7 @@ function onDeadline(room, now, rng) {
     case 'moving': return g.special?.type === 'shortcut' ? startSpecialAfterJump(room, now, rng) : land(room, now, rng);
     case 'landed': return resolveLanding(room, now, rng);
     case 'risk': return chooseRisk(room, 'safe', now, rng);
+    case 'reading': return openQuestion(room, now, false);
     case 'question': return revealQuestion(room, now);
     case 'reveal': return afterReveal(room, now, rng);
     case 'steal': case 'group': return settleGroup(room, now);
@@ -825,7 +878,7 @@ function publicBoard(room, forTv = false, viewerId = null) {
     step: g.step, version: g.version, turnNo: g.turnNo, startedAt: g.startedAt, activeId: g.activeId,
     chat: g.step === 'turnEnd' && g.chat ? {ready: g.chat.ready.length, needed: readyNeeded(room), mine: Boolean(viewerId && g.chat.ready.includes(viewerId))} : null,
     deadline: g.deadline, stepStartedAt: g.stepStartedAt, paused: Number.isFinite(g.pausedAt), pauseKind: g.pauseKind || null, remaining: g.remaining ?? null,
-    timeLimitAt: g.timeLimitAt, required: required(room),
+    awaitingStart: Boolean(g.awaitingStart), timeLimitAt: g.timeLimitAt, required: required(room),
     canFinal: g.step === 'turn' && active && active.tokens.length >= required(room),
     dice: g.dice, moveOptions: g.moveOptions, move: g.move, landed: g.landed || null,
     question: publicQuestion(room, viewerId),
@@ -833,13 +886,13 @@ function publicBoard(room, forTv = false, viewerId = null) {
     final: publicFinal(room, viewerId),
     minigame: g.minigame ? (phase4.SPECS[g.minigame.id] ? phase4.publicState(room, forTv, viewerId) : phase3.publicState(room, forTv)) : null,
     showdown: g.showdown ? phase5.publicState(room, forTv, viewerId) : null,
-    miniResult: g.step === 'miniResult' ? g.miniResult : null,
+    miniResult: (g.step === 'miniResult' || g.step === 'turnEnd') ? g.miniResult : null,
     banner: g.banner, log: g.log,
     winnerId: g.winnerId, standings: g.standings, endReason: g.endReason || null,
   };
 }
 
 module.exports = {
-  T, BRAINS, PACE, start, roll, choose, answer, tick, hostPause, hostResume, hostNextTurn, playerReady, skipDisconnected, publicBoard, standings, required,
+  T, BRAINS, PACE, start, startActivity, roll, choose, answer, tick, hostPause, hostResume, hostNextTurn, playerReady, skipDisconnected, publicBoard, standings, required,
   minigameInput, minigameDraw, cheer, decideBid, debugStart,
 };

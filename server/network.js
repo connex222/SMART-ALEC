@@ -1,7 +1,11 @@
 'use strict';
 const os = require('node:os');
 
-function allLanAddresses(interfaces = os.networkInterfaces()) {
+function allLanAddresses(interfaces) {
+  if (interfaces === undefined) {
+    // Restricted hosts may allow HTTP while denying network-interface discovery.
+    try { interfaces = os.networkInterfaces(); } catch { return []; }
+  }
   const choices = [];
   for (const [name, addresses] of Object.entries(interfaces)) {
     for (const addr of addresses || []) {

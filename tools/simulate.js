@@ -9,7 +9,7 @@ const Q = require('../server/questions');
 
 function makeRoom(n, settings = {}) {
   return {
-    code: 'TEST', phase: 'lobby', settings: {quickGame: false, timeLimit: 0, timerSpeed: 'sociable', previewQuestions: true, ...settings},  // same default as new rooms
+    code: 'TEST', phase: 'lobby', settings: {quickGame: false, timeLimit: 0, timerSpeed: 'sociable', guidedIntros: true, previewQuestions: true, ...settings},  // same default as new rooms
     players: Array.from({length: n}, (_, i) => ({id: 'p' + i, name: 'Bot' + i, seat: i + 1, socketId: 's' + i, skill: 0.45 + Math.random() * 0.35})),
   };
 }
@@ -19,6 +19,10 @@ function botAct(room, now, rng) {
   const active = room.players.find(p => p.id === g.activeId);
   const pick = n => rng(n);
   const tryIt = fn => { try { fn(); return true; } catch (e) { if (!['STEP', 'TURN', 'DONE'].includes(e.code)) throw e; return false; } };
+  if (g.awaitingStart && now >= (g.minigame?.introUntil || g.showdown?.openAt)) {
+    engine.startActivity(room, now);
+    return true;
+  }
   switch (g.step) {
     case 'turn': return tryIt(() => g.canFinal ? engine.choose(room, active.id, {action: 'final'}, now, rng) : engine.roll(room, active.id, now, rng)) ;
     case 'direction': return tryIt(() => engine.choose(room, active.id, {option: pick(g.moveOptions.length)}, now, rng));
@@ -26,6 +30,14 @@ function botAct(room, now, rng) {
     case 'special': return tryIt(() => engine.choose(room, active.id, {option: pick(g.special.options.length)}, now, rng));
     case 'question': {
       const q = Q.get(g.question.id);
+      if (['turn','jackpot'].includes(g.question.kind)) {
+        for (const p of room.players) {
+          if (p.id === active.id || g.question.along?.[p.id] || Math.random() > 0.35) continue;
+          engine.answer(room, p.id, {choice:Math.random() < p.skill ? q.correct : rng(q.opts.length)}, now);
+          if (g.step !== 'question') return true;
+        }
+      }
+      if (g.question.answers[active.id]) return false;
       const right = Math.random() < active.skill;
       if (g.question.mode === 'typed') return tryIt(() => engine.answer(room, active.id, {text: right ? q.answer : 'no idea'}, now));
       return tryIt(() => engine.answer(room, active.id, {choice: right ? q.correct : (q.correct + 1) % q.opts.length}, now));

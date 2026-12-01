@@ -10,6 +10,7 @@ const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
 function harness(active, included = true) {
   const document = {
     activeElement: active,
+    addEventListener() {},
     contains(element) { return included && element === active; },
   };
   const window = {};

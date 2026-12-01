@@ -16,6 +16,7 @@ const LOBBY_GRACE_MS = 10 * 60_000;
 const EMPTY_ROOM_TTL_MS = 60 * 60_000;
 const MAX_ROOMS = 500;
 const SETTINGS = Object.freeze({
+  guidedIntros: v => typeof v === 'boolean',
   quickGame: v => typeof v === 'boolean',
   timeLimit: v => [0, 30, 45, 60].includes(v),
   timerSpeed: v => ['normal', 'sociable', 'relaxed'].includes(v),
@@ -67,7 +68,7 @@ class GameRooms {
       code, phase: 'lobby', createdAt: this.now(), updatedAt: this.now(),
       hostToken: crypto.randomBytes(24).toString('base64url'), hostSocketId,
       players: [], vipId: null, vipOfflineSince: null, board: null,
-      settings: {quickGame: false, timeLimit: 0, timerSpeed: 'sociable', familyFriendly: true, previewQuestions: true, reduceMotion: false, level: 'mixed'},
+      settings: {guidedIntros: true, quickGame: false, timeLimit: 0, timerSpeed: 'sociable', familyFriendly: true, previewQuestions: true, reduceMotion: false, level: 'mixed'},
     };
     this.rooms.set(code, room);
     return {code, token: room.hostToken, state: this.state(code, true)};
@@ -269,6 +270,13 @@ class GameRooms {
     return this.callerState(code, socketId);
   }
   readyGame(code, socketId) { const {room, player} = this.requirePlayer(code, socketId); this.assertGameRunning(room); engine.playerReady(room, player.id, this.now()); room.updatedAt = this.now(); return this.callerState(code, socketId); }
+  startActivity(code, socketId) {
+    const room = this.requireHost(code, socketId);
+    this.assertGame(room);
+    engine.startActivity(room, this.now());
+    room.updatedAt = this.now();
+    return this.callerState(code, socketId);
+  }
   nextTurnGame(code, socketId) { const room = this.requireHost(code, socketId); this.assertGameRunning(room); engine.hostNextTurn(room, this.now()); room.updatedAt = this.now(); return this.callerState(code, socketId); }
   pauseGame(code, socketId) { const room = this.requireHost(code, socketId); engine.hostPause(room, this.now()); room.updatedAt = this.now(); return this.callerState(code, socketId); }
   resumeGame(code, socketId) { const room = this.requireHost(code, socketId); assert(room.hostSocketId, 'TV', 'Reconnect the TV first.'); engine.hostResume(room, this.now()); room.updatedAt = this.now(); return this.callerState(code, socketId); }
