@@ -40,7 +40,7 @@ app.use(express.static(publicDir, {
 app.use((req, res) => res.status(404).send('Not found'));
 
 const server = http.createServer(app);
-const io = new Server(server, {serveClient: true, transports: ['websocket', 'polling'], maxHttpBufferSize: 64 * 1024, connectionStateRecovery: {maxDisconnectionDuration: 30_000}});
+const io = new Server(server, {serveClient: true, pingTimeout: 120_000, transports: ['websocket', 'polling'], maxHttpBufferSize: 64 * 1024, connectionStateRecovery: {maxDisconnectionDuration: 30_000}});
 const rooms = new GameRooms();
 attachGateway(io, {QRCode, rooms});
 

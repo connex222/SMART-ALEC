@@ -3,7 +3,7 @@
   const $ = id => document.getElementById(id);
   const {el} = SA;
   const LETTERS = ['A', 'B', 'C', 'D'];
-  const socket = io({transports: ['websocket', 'polling']});
+  const socket = io({transports: ['polling', 'websocket']});
   SA.reportErrors(socket, 'phone');
   let state = null, layout = null, avatars = [];
   let pickedAvatar = null;
@@ -24,7 +24,7 @@
   }
   async function send(event, data) {
     try { return await SA.request(socket, event, data); }
-    catch (e) { flash(e.message); if (e.code === 'AUTH') { SA.store.remove('sa-player'); state = null; renderJoin(); } return null; }
+    catch (e) { flash(e.message); if (e.code === 'AUTH' && session()) reconnect(); return null; }
   }
   function flash(text) { const n = $('game-banner'); if (n) { n.textContent = text; n.className = 'game-banner result-bad'; } $('join-error').textContent = text; }
 
@@ -100,6 +100,10 @@
     try {
       const r = await SA.request(socket, 'room:join', {code, name, avatarId: pickedAvatar});
       SA.store.set('sa-player', {code: r.code, token: r.token});
+      params.set('room', r.code);
+      const url = new URL(location.href);
+      url.searchParams.set('room', r.code);
+      history.replaceState(null, '', url);
       SA.store.set('sa-name', name);
       onState(r.state);
     } catch (e) { flash(e.message); if (e.code === 'TAKEN') refreshJoinAvatars(); }
@@ -109,7 +113,7 @@
   /* ---------- lobby ---------- */
   $('btn-ready').addEventListener('click', () => { SA.vibrate(); send('room:ready', {ready: !me()?.ready}); });
   $('btn-start').addEventListener('click', () => send('game:start'));
-  $('btn-leave').addEventListener('click', async () => { await send('room:leave'); SA.store.remove('sa-player'); state = null; renderJoin(); });
+  $('btn-leave').addEventListener('click', async () => { if (!await send('room:leave')) return; SA.store.remove('sa-player'); state = null; renderJoin(); });
   function renderLobby() {
     show('lobby');
     const p = me();
@@ -453,15 +457,13 @@
     paintQueued = true;
     requestAnimationFrame(() => {
       paintQueued = false;
-      if (!layout || !me()) return;
+      if (!state || !layout || !me()) return;
       if (state.phase === 'lobby') { panelKey = ''; renderLobby(); }
       else if (state.phase === 'board') renderGame();
       else if (state.phase === 'over') { panelKey = ''; renderOver(); }
       tickTimer();
     });
   }
-
-  const ready = Promise.all([SA.layout(), SA.avatars()]).then(([l, a]) => { layout = l; avatars = a; if (state) onState(state); });
 
   /* ---------- tactile feedback ---------- */
   $('panel').addEventListener('pointerdown', event => {
@@ -472,21 +474,85 @@
   }, {passive: true});
 
   /* ---------- connection ---------- */
-  socket.on('room:state', onState);
-  socket.on('room:closed', () => { SA.store.remove('sa-player'); state = null; renderJoin(); flash('The TV closed the room.'); });
-  socket.on('room:session-replaced', () => { flash('You opened this game on another device.'); });
-  socket.on('disconnect', () => { $('offline').hidden = false; });
-  socket.on('connect', async () => {
-    $('offline').hidden = true;
-    await ready;
-    const s = session();
-    const wanted = params.get('room')?.toUpperCase();
-    if (!s || (wanted && wanted !== s.code)) { if (wanted && s && wanted !== s.code) SA.store.remove('sa-player'); renderJoin(); return; }
-    try {
-      const r = await SA.request(socket, 'room:resume', {code: s.code, token: s.token, role: 'player'});
-      onState(r.state);
-    } catch (e) {
-      if (['AUTH', 'ROOM', 'EXPIRED', 'CODE'].includes(e.code)) { SA.store.remove('sa-player'); renderJoin(); flash(e.message); }
+  let generation = 0;
+  let restoring = false;
+  let retryTimer;
+  let replaced = false;
+  function connectionStatus(message) {
+    $('offline').hidden = !message;
+    $('connection-message').textContent = message || '';
+    for (const view of document.querySelectorAll('.view')) view.inert = Boolean(message);
+  }
+  function invalidate() {
+    generation++;
+    restoring = false;
+    clearTimeout(retryTimer);
+  }
+  async function reconnect() {
+    if (replaced || restoring) return;
+    clearTimeout(retryTimer);
+    connectionStatus(session() ? 'Rejoining your seat…' : 'Connecting to the game…');
+    if (!socket.connected) {
+      socket.connect();
+      return;
     }
+    const attempt = ++generation;
+    restoring = true;
+    let restoringSeat = false;
+    try {
+      if (!layout) [layout, avatars] = await Promise.all([SA.layout(), SA.avatars()]);
+      if (attempt !== generation) return;
+      const saved = session();
+      const wanted = params.get('room')?.toUpperCase();
+      if (saved && (!wanted || wanted === saved.code)) {
+        restoringSeat = true;
+        const result = await SA.request(socket, 'room:resume', {...saved, role: 'player'}, 20000);
+        if (attempt !== generation) return;
+        onState(result.state);
+      } else {
+        renderJoin();
+      }
+      connectionStatus('');
+    } catch (error) {
+      if (attempt !== generation) return;
+      if (restoringSeat && ['AUTH','ROOM','EXPIRED','CODE'].includes(error.code)) {
+        SA.store.remove('sa-player');
+        state = null;
+        renderJoin();
+        connectionStatus('');
+        flash(error.message);
+      } else {
+        connectionStatus('Connection interrupted. Trying again…');
+        retryTimer = setTimeout(reconnect, 2500);
+      }
+    } finally {
+      if (attempt === generation) restoring = false;
+    }
+  }
+  socket.on('room:state', onState);
+  socket.on('room:closed', () => {
+    invalidate(); SA.store.remove('sa-player'); state = null; connectionStatus(''); renderJoin(); flash('The TV closed the room.');
+  });
+  socket.on('room:session-replaced', () => {
+    invalidate(); replaced = true; connectionStatus('This seat is open on another screen.');
+  });
+  socket.on('disconnect', reason => {
+    invalidate();
+    if (replaced) return;
+    connectionStatus('Connection lost. Rejoining your seat…');
+    if (reason === 'io server disconnect') retryTimer = setTimeout(reconnect, 2500);
+  });
+  socket.on('connect_error', () => {
+    if (!replaced) connectionStatus('Waiting for the game server…');
+  });
+  socket.on('connect', reconnect);
+  window.addEventListener('online', reconnect);
+  window.addEventListener('pageshow', event => { if (event.persisted) reconnect(); });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && (!socket.connected || session())) reconnect();
+  });
+  $('retry-connection').addEventListener('click', () => {
+    replaced = false;
+    reconnect();
   });
 })();

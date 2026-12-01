@@ -179,3 +179,6 @@ body.phone.sa-answer-keyboard .typed-form input {font-size:20px;min-height:48px;
 body.phone.sa-answer-keyboard .mini-answer button,
 body.phone.sa-answer-keyboard .typed-form button {min-height:52px;padding:8px 12px;}
 @supports (height:100dvh){body.phone .app{min-height:100dvh}body.phone .view-game{min-height:calc(100dvh - 40px)}}
+
+.offline { z-index: 100; }
+.offline button { margin-left: .5rem; }

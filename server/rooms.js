@@ -12,7 +12,7 @@ const ROOM_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const AVATAR_IDS = new Set(avatars.map(a => a.id));
 const MAX_PLAYERS = 8;
 const MIN_PLAYERS = 2;
-const LOBBY_GRACE_MS = 10 * 60_000;
+const LOBBY_GRACE_MS = 60 * 60_000;
 const EMPTY_ROOM_TTL_MS = 60 * 60_000;
 const MAX_ROOMS = 500;
 const SETTINGS = Object.freeze({
@@ -130,7 +130,7 @@ class GameRooms {
     if (room.phase === 'lobby' && !player.socketId && player.offlineSince !== null && this.now() - player.offlineSince > LOBBY_GRACE_MS) {
       room.players = room.players.filter(p => p !== player);
       if (room.vipId === player.id) { room.vipId = room.players.find(p => p.socketId)?.id || null; room.vipOfflineSince = null; }
-      throw new LobbyError('EXPIRED', 'Your seat was held for 10 minutes and has been released. Please join again.');
+      throw new LobbyError('EXPIRED', 'Your seat was held for one hour and has been released. Please join again.');
     }
     const oldSocketId = player.socketId;
     player.socketId = socketId;

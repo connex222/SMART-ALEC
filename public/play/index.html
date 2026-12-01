@@ -71,7 +71,10 @@
     <div id="feedback-box" class="feedback-box" hidden></div>
   </section>
 
-  <div id="offline" class="offline" hidden>Reconnecting…</div>
+  <div id="offline" class="offline" hidden>
+    <span id="connection-message" role="status"></span>
+    <button id="retry-connection" type="button" class="btn btn-ghost">Reconnect</button>
+  </div>
 </main>
 <script src="/socket.io/socket.io.js"></script>
 <script src="/shared/client.js"></script>

@@ -551,3 +551,30 @@ test('a first briefing waits for the host and preserves the full activity clock'
     assert.equal(r.board.awaitingStart,false);
   }
 });
+
+test('a sleeping phone resumes its original lobby seat after 45 minutes and mid-game after two hours', () => {
+  const {GameRooms} = require('../server/rooms');
+  let clock = 10000;
+  const rooms = new GameRooms({now: () => clock});
+  const {code} = rooms.create('tv');
+  const first = rooms.join({code, name:'Jo', avatarId:1, socketId:'old'});
+  const reclaim = socketId => rooms.resume({code, token:first.token, role:'player', socketId});
+  rooms.disconnect(code,'old');
+  clock += 45 * 60000;
+  rooms.sweep();
+  assert.equal(reclaim('new').playerId,first.playerId);
+  rooms.join({code,name:'Mo',avatarId:2,socketId:'other'});
+  rooms.setReady(code,'new',true);
+  rooms.setReady(code,'other',true);
+  rooms.startGame(code,'tv');
+  const room = rooms.find(code);
+  const player = room.players.find(p => p.id === first.playerId);
+  player.brains = 7;
+  rooms.disconnect(code,'new');
+  clock += 120 * 60000;
+  rooms.sweep();
+  const resumed = reclaim('awake');
+  assert.equal(resumed.state.you,first.playerId);
+  assert.equal(resumed.state.players.find(p => p.id === first.playerId).brains,7);
+  assert.equal(resumed.state.players.length,2);
+});

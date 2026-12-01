@@ -7,9 +7,9 @@ window.SA = (() => {
     remove(key) { try { localStorage.removeItem(key); } catch { /* private mode */ } },
   };
 
-  function request(socket, event, data = {}) {
+  function request(socket, event, data = {}, timeoutMs = 8000) {
     return new Promise((resolve, reject) => {
-      socket.timeout(8000).emit(event, data, (err, result) => {
+      socket.timeout(timeoutMs).emit(event, data, (err, result) => {
         if (err) return reject(Object.assign(new Error('No answer from the server. Check your connection.'), {code: 'TIMEOUT'}));
         if (!result || !result.ok) return reject(Object.assign(new Error(result?.message || 'Something went wrong.'), {code: result?.code || 'SERVER'}));
         resolve(result);
