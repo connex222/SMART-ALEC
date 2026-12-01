@@ -9,7 +9,7 @@
 const {playOne} = require('./simulate');
 
 const CHECKS = [
-  {label: '6 players, full game', players: 6, settings: {}, games: 12, maxAverage: 60},
+  {label: '6 players, full game', players: 6, settings: {quickGame: false, level: 'mixed'}, games: 12, maxAverage: 60},
   {label: '4 players, Quick Game', players: 4, settings: {quickGame: true}, games: 12, maxAverage: 30},
 ];
 

@@ -68,7 +68,7 @@ class GameRooms {
       code, phase: 'lobby', createdAt: this.now(), updatedAt: this.now(),
       hostToken: crypto.randomBytes(24).toString('base64url'), hostSocketId,
       players: [], vipId: null, vipOfflineSince: null, board: null,
-      settings: {guidedIntros: true, quickGame: false, timeLimit: 0, timerSpeed: 'sociable', familyFriendly: true, previewQuestions: true, reduceMotion: false, level: 'mixed'},
+      settings: {guidedIntros: true, quickGame: true, timeLimit: 0, timerSpeed: 'sociable', familyFriendly: true, previewQuestions: true, reduceMotion: false, level: 'family'},
     };
     this.rooms.set(code, room);
     return {code, token: room.hostToken, state: this.state(code, true)};

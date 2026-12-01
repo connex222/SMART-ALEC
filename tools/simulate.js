@@ -9,7 +9,7 @@ const Q = require('../server/questions');
 
 function makeRoom(n, settings = {}) {
   return {
-    code: 'TEST', phase: 'lobby', settings: {quickGame: false, timeLimit: 0, timerSpeed: 'sociable', guidedIntros: true, previewQuestions: true, ...settings},  // same default as new rooms
+    code: 'TEST', phase: 'lobby', settings: {quickGame: true, level: 'family', timeLimit: 0, timerSpeed: 'sociable', guidedIntros: true, previewQuestions: true, ...settings},  // same default as new rooms
     players: Array.from({length: n}, (_, i) => ({id: 'p' + i, name: 'Bot' + i, seat: i + 1, socketId: 's' + i, skill: 0.45 + Math.random() * 0.35})),
   };
 }
@@ -85,7 +85,7 @@ function playOne(n, settings) {
 
 if (require.main === module) {
   const games = Number(process.argv[2]) || 100;
-  for (const [n, settings] of [[2, {}], [4, {}], [6, {}], [8, {}], [4, {quickGame: true}], [4, {timeLimit: 45}]]) {
+  for (const [n, settings] of [[2, {}], [4, {}], [6, {}], [8, {}], [4, {quickGame: false}], [4, {timeLimit: 45}]]) {
     const results = Array.from({length: Math.max(1, Math.round(games / 6))}, () => playOne(n, settings));
     const avg = k => (results.reduce((s, r) => s + r[k], 0) / results.length).toFixed(1);
     const max = Math.max(...results.map(r => r.minutes)).toFixed(0);

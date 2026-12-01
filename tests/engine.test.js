@@ -578,3 +578,16 @@ test('a sleeping phone resumes its original lobby seat after 45 minutes and mid-
   assert.equal(resumed.state.players.find(p => p.id === first.playerId).brains,7);
   assert.equal(resumed.state.players.length,2);
 });
+
+test('new rooms select First Game with Friends and the host can choose six tokens', () => {
+  const {GameRooms} = require('../server/rooms');
+  const rooms = new GameRooms();
+  const {code, state} = rooms.create('tv');
+  assert.equal(state.settings.quickGame, true);
+  assert.equal(state.settings.level, 'family');
+  assert.equal(state.settings.guidedIntros, true);
+  assert.equal(state.settings.timerSpeed, 'sociable');
+  assert.equal(engine.required(rooms.find(code)), 4);
+  rooms.setSettings(code, 'tv', {quickGame: false});
+  assert.equal(engine.required(rooms.find(code)), 6);
+});
