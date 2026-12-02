@@ -10,7 +10,7 @@
     go: 'Pass GO for a Brain. Land on it exactly to buy a missing token for 10 Brains.',
     smartalec: 'Steal a token from any player who has one you are missing.',
     double: 'Bet up to 10 Brains, then type the answer. Right doubles it, wrong loses it.',
-    freeforall: 'One question for everyone. Fastest correct answer wins 3 Brains.',
+    freeforall: 'One question for everyone. Fastest right answer wins 3 Brains; everyone else who is right gets 1.',
     shortcut: 'Jump to any other special space and do what it says.',
     swap: 'Swap places on the board with any player.',
     jackpot: 'A random category. Right answer wins that token and 2 Brains.',
@@ -122,6 +122,17 @@
     const order = [0, 30, 45, 60];
     setting({timeLimit: order[(order.indexOf(state.settings.timeLimit) + 1) % order.length]});
   });
+  $('set-headsup').addEventListener('click', () => setting({headsUp: !state.settings.headsUp}));
+  const PUB_OK = 'Pub mode is for adults only (18+).\n\nAlec will suggest "Sip or Skip" forfeits: any drink counts, soft drinks included, and anyone can skip at any time. He will also remind you to drink water.\n\nTurn Pub mode on?';
+  $('set-pub').addEventListener('click', () => {
+    if (state.settings.pubMode) return setting({pubMode: false});
+    if (confirm(PUB_OK)) setting({pubMode: true});
+  });
+  // Pub night: a 30-minute Quick Game with Pub mode on and mixed questions.
+  $('pub-night').addEventListener('click', () => {
+    if (!state.settings.pubMode && !confirm(PUB_OK)) return;
+    setting({pubMode: true, quickGame: true, timeLimit: 30, timerSpeed: 'sociable', level: 'mixed'});
+  });
   $('btn-start').addEventListener('click', () => { SA.sfx('sfx-go'); send('game:start'); });
   function showVoice() {
     $('set-voice').setAttribute('aria-pressed', String(AlecVoice.isEnabled()));
@@ -142,6 +153,15 @@
     $('first-game').setAttribute('aria-pressed', String(Boolean(firstGame)));
     $('first-game').textContent = firstGame ? 'First game with friends ✓' : 'First game with friends';
     $('set-quick').setAttribute('aria-pressed', String(s.quickGame));
+    $('set-headsup').setAttribute('aria-pressed', String(s.headsUp !== false));
+    $('set-headsup').classList.toggle('on', s.headsUp !== false);
+    $('set-headsup-label').textContent = s.headsUp !== false ? 'Phones show A–D only: look at the TV' : 'Off: questions on phones too';
+    $('set-pub').setAttribute('aria-pressed', String(Boolean(s.pubMode)));
+    $('set-pub').classList.toggle('on', Boolean(s.pubMode));
+    $('set-pub-label').textContent = s.pubMode ? 'On: Sip or Skip forfeits, water breaks' : 'Off: no drinking forfeits';
+    const pubNight = s.pubMode && s.quickGame && s.timeLimit === 30;
+    $('pub-night').setAttribute('aria-pressed', String(Boolean(pubNight)));
+    $('pub-night').textContent = pubNight ? '🍺 Pub night (30 min) ✓' : '🍺 Pub night (30 min)';
     $('set-pace-label').textContent = PACE_TEXT[s.timerSpeed] || PACE_TEXT.sociable;
     $('set-relaxed').classList.toggle('on', s.timerSpeed !== 'normal');
     $('set-preview').setAttribute('aria-pressed', String(s.previewQuestions));
@@ -154,7 +174,7 @@
     list.replaceChildren();
     for (const p of [...state.players].sort((a, b) => a.seat - b.seat)) {
       const card = el('div', 'lobby-player' + (p.ready ? ' ready' : '') + (p.online ? '' : ' offline'));
-      card.append(SA.avatarEl(av(p.avatarId), p.ready ? 'win' : 'think', 130), el('div', 'name', p.name), el('div', 'status', p.online ? (p.ready ? 'Ready' : 'Getting ready…') : 'Phone offline'));
+      card.append(SA.avatarEl(av(p.avatarId), p.ready ? 'win' : 'think', 104), el('div', 'name', p.name), el('div', 'status', p.online ? (p.ready ? 'Ready' : 'Getting ready…') : 'Phone offline'));
       list.appendChild(card);
     }
     for (let i = state.players.length; i < 8; i++) list.appendChild(el('div', 'lobby-empty', 'Seat ' + (i + 1)));
@@ -165,8 +185,9 @@
   }
 
   /* ---------- board ---------- */
-  // Matched to the cream rim of board-bg.webp (stage coordinates, background-size: cover).
-  const CORNERS = [[42, 970], [503, 158], [1412, 158], [1871, 970]];
+  // Kept inside the TV-safe area: many TVs crop 2.5-5% off every edge ("overscan"),
+  // so no space sits within 96px of the sides or 54px of the top and bottom.
+  const CORNERS = [[150, 940], [505, 165], [1415, 165], [1770, 940]];
   function buildBoard() {
     const svg = $('board');
     svg.replaceChildren();
@@ -206,7 +227,7 @@
       const art = svgEl('image', {x: x - r, y: y - r, width: r * 2, height: r * 2, href: special ? `/art/special-${sp.type}.webp` : `/art/icon-${artName(sp.type)}.webp`});
       art.addEventListener('error', () => art.remove());
       g.appendChild(art);
-      const opt = svgEl('text', {x, y: y - r - 26, class: 'opt-label'});
+      const opt = svgEl('text', {x, y: y - r - 30, class: 'opt-label'});
       g.appendChild(opt);
       spaces.appendChild(g);
     }
@@ -219,27 +240,39 @@
   function glyph(type) { return {potluck: '?', screen: '▶', music: '♪', sport: '★', timeplace: '◷', brainbox: '✦', minigame: '◆'}[type] || ''; }
   function artName(type) { return type; }
 
+  // Pieces are 92px across (about 6cm on a 55" TV): the face sits inside a thick ring
+  // in the character's colour, so you can still tell pieces apart from the sofa.
+  const PIECE_R = 46;
   function pieceFor(p) {
     let g = document.getElementById('piece-' + p.id);
     if (g) return g;
-    const a = av(p.avatarId);
+    const a = av(p.avatarId), colour = a?.colour || '#888';
     g = svgEl('g', {class: 'piece', id: 'piece-' + p.id});
+    const body = svgEl('g', {class: 'piece-body'});
     const clipId = 'clip-' + p.id;
     const defs = svgEl('defs');
     const clip = svgEl('clipPath', {id: clipId});
-    clip.appendChild(svgEl('circle', {cx: 0, cy: 0, r: 32}));
+    clip.appendChild(svgEl('circle', {cx: 0, cy: 0, r: PIECE_R - 8}));
     defs.appendChild(clip);
-    g.appendChild(defs);
-    g.appendChild(svgEl('circle', {cx: 0, cy: 0, r: 32, fill: a?.colour || '#888'}));
-    const t = svgEl('text', {x: 0, y: 1, 'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-size': 32, fill: '#FFF6E3', 'font-family': 'Cabin, sans-serif'});
-    t.textContent = (a?.name || p.name).replace(/^The /, '').charAt(0);
-    g.appendChild(t);
+    body.appendChild(defs);
+    body.appendChild(svgEl('circle', {cx: 0, cy: 0, r: PIECE_R, fill: colour, class: 'piece-ring'}));
+    const t = svgEl('text', {x: 0, y: 1, 'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-size': 40, fill: '#FFF6E3', 'font-family': 'Cabin, sans-serif'});
+    t.textContent = p.name.charAt(0).toUpperCase();
+    body.appendChild(t);
     if (a) {
-      const img = svgEl('image', {x: -32, y: -32, width: 64, height: 64, href: a.images.think, 'clip-path': `url(#${clipId})`, preserveAspectRatio: 'xMidYMid slice'});
+      const img = svgEl('image', {x: -(PIECE_R - 8), y: -(PIECE_R - 8), width: (PIECE_R - 8) * 2, height: (PIECE_R - 8) * 2, href: a.images.think, 'clip-path': `url(#${clipId})`, preserveAspectRatio: 'xMidYMid slice'});
       img.addEventListener('error', () => img.remove());
-      g.appendChild(img);
+      body.appendChild(img);
     }
-    g.appendChild(svgEl('circle', {cx: 0, cy: 0, r: 32, class: 'edge'}));
+    body.appendChild(svgEl('circle', {cx: 0, cy: 0, r: PIECE_R - 8, class: 'face-edge'}));
+    body.appendChild(svgEl('circle', {cx: 0, cy: 0, r: PIECE_R, class: 'edge'}));
+    g.appendChild(body);
+    // Name tag, shown under the piece whose turn it is.
+    const tag = svgEl('g', {class: 'name-tag'});
+    const label = svgEl('text', {x: 0, y: PIECE_R + 30, 'text-anchor': 'middle', 'font-size': 30});
+    label.textContent = p.name;
+    tag.appendChild(label);
+    g.appendChild(tag);
     $('pieces').appendChild(g);
     return g;
   }
@@ -263,26 +296,20 @@
       let [x, y] = positions[index];
       // Sit pieces just inside the track so they never fall off the screen edge or hide the space.
       const dx = 960 - x, dy = 600 - y, d = Math.hypot(dx, dy) || 1;
-      x += dx / d * 78; y += dy / d * 78;
+      x += dx / d * 96; y += dy / d * 96;
+      // Everyone stays visible: a crowded space fans its pieces out in a ring and shrinks them
+      // (up to 8 players). The player whose turn it is stays full size and is drawn on top.
+      const n = list.length;
+      const scale = n <= 2 ? 0.9 : n <= 4 ? 0.78 : 0.62;
+      const rad = n === 1 ? 0 : n === 2 ? 40 : n <= 4 ? 52 : 66;
       list.forEach((p, i) => {
-        const n = list.length;
-        const ang = (i / n) * Math.PI * 2 - Math.PI / 2;
-        const rad = n > 1 ? (n > 4 ? 63 : 46) : 0;
         const g = pieceFor(p);
-        g.setAttribute('transform', `translate(${x + Math.cos(ang) * rad}, ${y + Math.sin(ang) * rad})`);
-        const featured = list.find(person => person.id === state.board.activeId) || list[0];
-        g.style.display = n > 4 && p !== featured ? 'none' : '';
-        g.querySelector('.occupancy')?.remove();
-        if (n > 4 && p === featured) {
-          g.setAttribute('transform', `translate(${x}, ${y})`);
-          const badge = svgEl('g', {class:'occupancy'});
-          badge.appendChild(svgEl('circle', {cx:30, cy:-24, r:19, fill:'#fff3b0', stroke:'#171b32', 'stroke-width':3}));
-          const count = svgEl('text', {x:30, y:-16, 'text-anchor':'middle', 'font-size':24, fill:'#171b32'});
-          count.textContent = n;
-          badge.appendChild(count);
-          g.appendChild(badge);
-        }
-        g.classList.toggle('active', p.id === state.board.activeId);
+        g.style.display = '';
+        const isActive = p.id === state.board.activeId;
+        g.classList.toggle('active', isActive);
+        const ang = (i / n) * Math.PI * 2 - Math.PI / 2;
+        const s = n === 1 || isActive ? 1 : scale;
+        g.setAttribute('transform', `translate(${(x + Math.cos(ang) * rad).toFixed(1)}, ${(y + Math.sin(ang) * rad).toFixed(1)}) scale(${s})`);
       });
     }
     // active piece on top
@@ -472,6 +499,68 @@
     return row;
   }
 
+  /** The answering player's own big "win" or "lose" face: the funniest thing on the screen. */
+  function bigPose(id, won) {
+    const box = el('div', 'big-pose ' + (won ? 'won' : 'lost'));
+    box.append(SA.avatarEl(av(playerById(id)?.avatarId), won ? 'win' : 'lose', 230), el('span', null, won ? 'Get in!' : 'Oh dear…'));
+    return box;
+  }
+  /** One line to get the table talking about who picked what. */
+  function callout(q, byChoice) {
+    const pickers = Object.values(byChoice).flat();
+    if (pickers.length < 2) return '';
+    const right = byChoice[q.correct] || [];
+    const name = id => playerById(id)?.name || 'Someone';
+    if (right.length === pickers.length) return pickers.length >= 3 ? 'Too easy! Everyone got that one.' : '';
+    if (right.length === 1) return `Only ${name(right[0])} knew it!`;
+    if (!right.length) {
+      const [choice, ids] = Object.entries(byChoice).sort((x, y) => y[1].length - x[1].length)[0];
+      if (ids.length >= 2) return ids.length === pickers.length ? `Everyone fell for ${LETTERS[choice]}!` : `${ids.length} of you fell for ${LETTERS[choice]}!`;
+      return 'Nobody knew that one!';
+    }
+    return '';
+  }
+  function awardChips(awards) {
+    const list = el('div', 'predictions');
+    for (const [pid, n] of Object.entries(awards)) {
+      const chip = el('span', 'prediction');
+      chip.append(SA.avatarEl(av(playerById(pid)?.avatarId), n > 0 ? 'win' : 'lose', 52), document.createTextNode(`${playerById(pid)?.name}  ${n > 0 ? '+' : ''}${n}`));
+      list.appendChild(chip);
+    }
+    return list;
+  }
+  /* Pub mode: "Sip or Skip" forfeits for this turn. Inside the card when one is up,
+     otherwise in a strip at the top of the screen. */
+  function forfeitList(b) {
+    const list = state.settings.pubMode ? (b.forfeits || []) : [];
+    return list.length && !['reading', 'question', 'steal', 'group', 'final', 'predict', 'appeal'].includes(b.step) ? list : [];
+  }
+  function forfeitNodes(list) {
+    return [el('b', null, '🍺 Sip or Skip'), ...list.map(f => el('span', null, f.text)), el('small', null, 'Any drink counts. Skipping is always fine.')];
+  }
+  function renderForfeits(b) {
+    const box = $('forfeits');
+    const list = forfeitList(b);
+    const show = list.length && $('overlay').hidden;
+    box.hidden = !show;
+    if (!show) { box.dataset.key = ''; return; }
+    const key = list.map(f => f.text).join('|');
+    if (box.dataset.key === key) return;
+    box.dataset.key = key;
+    box.replaceChildren(...forfeitNodes(list));
+  }
+  /* Heckles from phones float up the side of the TV. */
+  function heckle(e) {
+    if (state?.phase !== 'board') return;
+    const n = el('div', 'heckle');
+    // The far left and right edges, clear of the question card.
+    n.style.left = Math.random() < 0.5 ? (1 + Math.random() * 3.5) + '%' : (90.5 + Math.random() * 3.5) + '%';
+    n.append(el('span', 'heckle-emoji', e.emoji), SA.avatarEl(av(e.avatarId), 'think', 48));
+    $('heckles').appendChild(n);
+    SA.sfx('sfx-hop', 0.25);
+    setTimeout(() => n.remove(), 3200);
+  }
+
   function renderCard() {
     const b = state.board, card = $('card'), q = b.question;
     // Chat pause: a bar along the bottom, with how many phones are ready.
@@ -480,6 +569,8 @@
     if (chatting) {
       $('chat-text').textContent = b.banner?.text || 'What a moment!';
       $('chat-ready').textContent = b.chat.ready ? `${b.chat.ready} of ${b.chat.needed} needed tapped "We're ready" on their phones` : 'Tap "We\'re ready" on your phones when you want to carry on';
+      $('chat-fact').hidden = !b.fact && !b.water;
+      $('chat-fact').textContent = b.water ? '💧 Alec says: water break! Grab a glass for everyone.' : b.fact ? `Did you know? ${b.fact}` : '';
     }
     if (b.step === 'minigame' || b.step === 'showdown') {
       $('overlay').hidden = false;
@@ -518,10 +609,12 @@
         list.appendChild(chip);
       }
       if (list.childElementCount) body.appendChild(list);
+      const sips = forfeitList(b);
+      if (sips.length) { const box = el('div', 'forfeits-inline'); box.append(...forfeitNodes(sips)); body.appendChild(box); }
       card.append(head, body);
       return;
     }
-    const steps = ['risk', 'reading', 'question', 'reveal', 'steal', 'group', 'groupReveal', 'special', 'predict', 'final', 'finalResult'];
+    const steps = ['risk', 'reading', 'question', 'reveal', 'steal', 'group', 'groupReveal', 'appeal', 'appealResult', 'special', 'predict', 'final', 'finalResult'];
     const showIt = (chatting && q?.revealed) || (steps.includes(b.step) && !(b.step === 'special' && !b.special));
     $('overlay').hidden = !showIt;
     $('overlay').classList.toggle('final-backdrop', ['predict', 'final', 'finalResult'].includes(b.step));
@@ -532,16 +625,38 @@
     if (b.step === 'risk') {
       card.appendChild(cardHead(q.category, q.forId));
       body.append(el('p', 'special-text', b.banner?.text || ''), el('p', 'special-sub', 'Choosing on their phone…'));
+    } else if (['appeal', 'appealResult'].includes(b.step) && q?.appeal) {
+      // "Allow it?": the typed answer against the real one, and the table decides.
+      const a = q.appeal, who = playerById(a.forId);
+      card.appendChild(cardHead(q.category, a.forId, 'Allow it?'));
+      body.appendChild(el('p', 'question-status' + (a.outcome ? ' is-reveal' : ''), a.outcome ? (a.outcome === 'allowed' ? 'ALLOWED!' : 'NOT ALLOWED') : 'THE TABLE DECIDES'));
+      body.appendChild(el('p', 'q-text q-text-long', q.text || ''));
+      const vs = el('div', 'appeal-vs');
+      const said = el('div', 'appeal-side'), real = el('div', 'appeal-side real');
+      said.append(el('small', null, `${who?.name || 'They'} said`), el('b', null, `“${a.text}”`));
+      real.append(el('small', null, 'The answer'), el('b', null, q.answer || ''));
+      vs.append(said, el('span', 'appeal-v', 'v'), real);
+      body.appendChild(vs);
+      if (a.outcome) {
+        body.appendChild(bigPose(a.forId, a.outcome === 'allowed'));
+        body.appendChild(el('p', 'reveal-answer', q.resultText || ''));
+      } else {
+        body.appendChild(el('p', 'special-sub', `Close enough? Argue it out, then vote 👍 or 👎 on your phones. ${a.voted} of ${a.voters} voted.`));
+      }
     } else if ((chatting || ['reading', 'question', 'reveal', 'steal', 'group', 'groupReveal'].includes(b.step)) && q) {
       const titles = {steal: 'Up for grabs!', lightning: 'Lightning Round', freeforall: 'Free-for-All', showdown: 'Showdown', jackpot: 'Pot Luck Jackpot', double: 'Double or Nothing'};
       card.appendChild(cardHead(q.category, q.forId, titles[q.kind] ? `${titles[q.kind]} · ${catMeta(q.category).name}` : null));
       // Present the question as a broadcast moment, and clearly signal the reveal.
-      body.appendChild(el('p', 'question-status' + (q.revealed ? ' is-reveal' : ''), q.revealed ? 'ANSWER REVEAL' : b.step === 'reading' ? 'READ TOGETHER' : b.step === 'reveal' ? 'BONUS STEAL COMING UP' : b.step === 'question' && q.answers[q.forId] ? 'LAST CHANCE TO PLAY ALONG' : 'QUESTION LIVE'));
-      const questionText = el('p', 'q-text', q.text || '');
+      body.appendChild(el('p', 'question-status' + (q.revealed ? ' is-reveal' : ''), q.revealed ? 'ANSWER REVEAL' : b.step === 'reading' ? 'READ IT TOGETHER: OPTIONS IN A MOMENT' : b.step === 'reveal' ? 'BONUS STEAL COMING UP' : b.step === 'question' && q.answers[q.forId] ? 'LAST CHANCE TO PLAY ALONG' : 'QUESTION LIVE'));
+      if (q.revealed && b.step === 'reveal' && q.forId) body.appendChild(bigPose(q.forId, q.result === 'right'));
+      const questionText = el('p', 'q-text' + (b.step === 'reading' ? ' q-reading' : ''), q.text || '');
       if ((q.text || '').length > 135) questionText.classList.add('q-text-long');
       body.appendChild(questionText);
+      if (q.mate && !q.revealed) body.appendChild(el('p', 'mate-line', `🤝 ${playerById(q.forId)?.name} is asking ${playerById(q.mate)?.name}. Confer out loud!`));
       const byChoice = {};
       if (q.revealed) for (const [pid, a] of Object.entries(q.answers || {})) if (a.choice != null) (byChoice[a.choice] = byChoice[a.choice] || []).push(pid);
+      // On a steal, also show what the player whose question it was picked.
+      if (q.revealed && q.fromId && q.fromChoice != null) (byChoice[q.fromChoice] = byChoice[q.fromChoice] || []).unshift(q.fromId);
       if (q.mode === 'typed' && !q.revealed) {
         body.appendChild(el('p', 'q-mode', 'Going Smart: no options, the answer is typed on the phone.'));
       }
@@ -563,6 +678,18 @@
         body.appendChild(row);
       }
       if (q.resultText && (chatting || b.step === 'groupReveal' || b.step === 'reveal')) body.appendChild(el('p', 'reveal-answer', q.resultText));
+      if (q.revealed && q.options) { const line = callout(q, byChoice); if (line) body.appendChild(el('p', 'callout', line)); }
+      if (q.revealed && q.awards && Object.keys(q.awards).length) body.appendChild(awardChips(q.awards));
+      if (q.kind === 'double' && q.bets && Object.keys(q.bets).length) {
+        const row = el('div', 'predictions');
+        row.appendChild(el('span', 'bets-label', q.revealed ? 'Bets:' : `Will ${playerById(q.forId)?.name} get it?`));
+        for (const [pid, yes] of Object.entries(q.bets)) {
+          const chip = el('span', 'prediction' + (q.betWinners?.includes(pid) ? ' won' : ''));
+          chip.append(SA.avatarEl(av(playerById(pid)?.avatarId), 'think', 44), document.createTextNode(yes === true && !q.revealed ? 'Bet placed' : yes ? '👍 Yes' : '👎 No'));
+          row.appendChild(chip);
+        }
+        body.appendChild(row);
+      }
     } else if (b.step === 'special' && b.special) {
       card.appendChild(cardHead(null, b.activeId, layout.specials.find(s => s.id === b.special.type)?.name, true));
       const img = el('img', 'special-emblem');
@@ -602,12 +729,14 @@
       }
       if (preds.childElementCount) body.appendChild(preds);
     }
+    const sips = forfeitList(b);
+    if (sips.length) { const box = el('div', 'forfeits-inline'); box.append(...forfeitNodes(sips)); body.appendChild(box); }
     card.appendChild(body);
     card.classList.toggle('card-reveal', Boolean(q?.revealed && ['reveal', 'groupReveal'].includes(b.step)) || b.step === 'finalResult');
   }
 
   /* ---------- timer bar ---------- */
-  const TIMED = new Set(['turn', 'direction', 'risk', 'question', 'steal', 'group', 'special', 'predict', 'final', 'minigame', 'showdown']);
+  const TIMED = new Set(['turn', 'direction', 'risk', 'question', 'steal', 'group', 'appeal', 'special', 'predict', 'final', 'minigame', 'showdown']);
   let clockFor = null, clockStart = 0;
   function tickTimer() {
     const b = state?.board;
@@ -656,8 +785,9 @@
     if (b.step === 'reveal') return q?.result === 'right' ? 'laugh' : 'shock';
     if (b.step === 'groupReveal') return Object.keys(q?.awards || {}).length ? 'laugh' : 'shock';
     if (b.step === 'finalResult') return b.final?.outcome === 'win' ? 'laugh' : 'shock';
+    if (b.step === 'appealResult') return q?.appeal?.outcome === 'allowed' ? 'laugh' : 'shock';
     if (b.step === 'miniResult') return Object.values(b.miniResult?.awards || {}).some(n => n > 0) ? 'laugh' : 'shock';
-    if (['risk', 'question', 'steal', 'group', 'predict', 'final', 'minigame', 'showdown'].includes(b.step)) return 'think';
+    if (['risk', 'reading', 'question', 'steal', 'group', 'appeal', 'predict', 'final', 'minigame', 'showdown'].includes(b.step)) return 'think';
     return 'present';
   }
   function renderHost() {
@@ -682,6 +812,8 @@
   let hurrySaid = null;
   function narrate(b, old, oldState) {
     const say = AlecVoice.say;
+    // Stop reading a question out once it is over (or the game is paused).
+    if (b.paused || !['reading', 'question', 'group', 'steal'].includes(b.step)) AlecVoice.stopSpeech();
     if (!old) { if (oldState?.phase !== 'board') say(oldState?.phase === 'over' ? 'play-again' : 'start'); return; }
     if (b.paused !== old.paused) { say(b.paused ? 'paused' : 'resumed', {interrupt: true}); return; }
     const f = b.final, of = old.final;
@@ -705,9 +837,15 @@
         break;
       }
       case 'risk': say('choose'); break;
+      case 'reading':
+        if (old.step === 'risk') say(q?.mode === 'typed' ? 'smart' : 'safe');
+        AlecVoice.speak(q?.text);   // Alec reads every question out: nobody has to squint at the TV
+        break;
       case 'question':
         if (old.step === 'risk') say(q?.mode === 'typed' ? 'smart' : 'safe');
+        if (old.step !== 'reading') AlecVoice.speak(q?.text);   // Brisk pace has no reading step
         break;
+      case 'appealResult': say(q?.appeal?.outcome === 'allowed' ? 'right' : 'wrong'); break;
       case 'reveal': {
         if (q?.kind === 'double') { say(q.result === 'right' ? 'double-win' : 'double-lose'); break; }
         if (q?.result === 'right') {
@@ -754,10 +892,13 @@
     renderBanner();
     renderDice();
     renderCard();
+    renderForfeits(b);
     renderHost();
     $('paused').hidden = !b.paused;
     $('paused').classList.toggle('held', b.pauseKind === 'host' && state.hostOnline);
     $('screen-game').classList.toggle('discussing', Boolean(b.chat));
+    // With a card up, the countdown moves above it so it is never hidden.
+    $('screen-game').classList.toggle('card-up', !$('overlay').hidden);
     $('paused-text').textContent = !state.hostOnline ? 'Waiting for the TV to reconnect.' : b.pauseKind === 'restored' ? 'Your saved game is back! Press Resume (or Space) when everyone has rejoined.' : 'Press resume when everyone is ready.';
     $('btn-pause').textContent = b.paused ? 'Resume' : 'Pause';
     sounds(b, prev?.board);
@@ -772,6 +913,7 @@
     const box = $('over-winner');
     box.replaceChildren(SA.avatarEl(av(winner?.avatarId), 'win', 280), el('h2', null, winner ? `${winner.name} is Smart Alec!` : 'Game over'),
       el('p', null, b.endReason === 'time' ? 'Time ran out: most tokens wins.' : 'All six right in the Final Round.'));
+    if (state.settings.pubMode && b.forfeits?.length) box.appendChild(el('p', 'over-forfeit', '🍺 ' + b.forfeits.map(f => f.text).join(' · ')));
     const list = $('over-standings');
     list.replaceChildren();
     for (const s of b.standings || []) {
@@ -818,6 +960,7 @@
   /* ---------- connection ---------- */
   socket.on('room:state', onState);
   socket.on('game:stroke', e => NogginTV.appendStroke(e, state));
+  socket.on('game:heckle', heckle);
   NogginTV.setOnHop(() => SA.sfx('sfx-hop', 0.5));
   socket.on('room:closed', () => { SA.store.remove('sa-tv'); state = null; show('title'); toast('The room was closed.'); });
   socket.on('room:session-replaced', () => toast('This game was opened on another screen.'));

@@ -24,6 +24,10 @@ const SETTINGS = Object.freeze({
   previewQuestions: v => typeof v === 'boolean',
   reduceMotion: v => typeof v === 'boolean',
   level: v => ['family', 'mixed', 'buffs'].includes(v),
+  // Phones show only big A-D buttons; the question lives on the TV so everyone looks up.
+  headsUp: v => typeof v === 'boolean',
+  // Adults only: "Sip or Skip" forfeits. Off by default.
+  pubMode: v => typeof v === 'boolean',
 });
 
 class LobbyError extends Error {
@@ -68,7 +72,7 @@ class GameRooms {
       code, phase: 'lobby', createdAt: this.now(), updatedAt: this.now(),
       hostToken: crypto.randomBytes(24).toString('base64url'), hostSocketId,
       players: [], vipId: null, vipOfflineSince: null, board: null,
-      settings: {guidedIntros: true, quickGame: true, timeLimit: 0, timerSpeed: 'sociable', familyFriendly: true, previewQuestions: true, reduceMotion: false, level: 'family'},
+      settings: {guidedIntros: true, quickGame: true, timeLimit: 0, timerSpeed: 'sociable', familyFriendly: true, previewQuestions: true, reduceMotion: false, level: 'family', headsUp: true, pubMode: false},
     };
     this.rooms.set(code, room);
     return {code, token: room.hostToken, state: this.state(code, true)};
@@ -255,6 +259,12 @@ class GameRooms {
   answerGame(code, socketId, payload) { const {room, player} = this.requirePlayer(code, socketId); this.assertGame(room); engine.answer(room, player.id, payload, this.now()); room.updatedAt = this.now(); return this.callerState(code, socketId); }
   inputGame(code, socketId, value, roundKey) { const {room, player} = this.requirePlayer(code, socketId); this.assertGame(room); engine.minigameInput(room, player.id, value, roundKey, this.now()); room.updatedAt = this.now(); return this.callerState(code, socketId); }
   drawGame(code, socketId, points, roundKey) { const {room, player} = this.requirePlayer(code, socketId); this.assertGame(room); engine.minigameDraw(room, player.id, points, roundKey, this.now()); room.updatedAt = this.now(); return this.callerState(code, socketId); }
+  /** A heckle from a phone (an emoji that floats up the TV). Not part of the game state. */
+  heckle(code, socketId) {
+    const {room, player} = this.requirePlayer(code, socketId);
+    assert(room.phase === 'board', 'PHASE', 'Heckle during the game.');
+    return {playerId: player.id, avatarId: player.avatarId, name: player.name};
+  }
   cheerGame(code, socketId, targetId) { const {room, player} = this.requirePlayer(code, socketId); this.assertGame(room); engine.cheer(room, player.id, targetId); room.updatedAt = this.now(); return this.callerState(code, socketId); }
   // Bid to Win answers are judged by the TV or by any player who is not in the duel.
   adjudicateBid(code, socketId, accept) {

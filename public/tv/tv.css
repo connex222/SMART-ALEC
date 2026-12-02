@@ -548,3 +548,79 @@ body[data-sa-screen="over"] .hostbar #btn-skip{display:none}
 .social-highlight { font-size:35px; line-height:1.2; margin:12px 0; }
 .lobby-start { flex-wrap:wrap; gap:14px; }
 #first-game[aria-pressed="true"] { border-color:var(--gold); }
+
+/* ---------- v0.18: readable from the sofa, and more to laugh about ---------- */
+/* Direction labels ("↻ 3") big enough to read from across the room. */
+.board .opt-label { font-size: 36px !important; }
+/* Bigger pieces with a ring in the character's colour; a name tag under the active one. */
+.board .piece-ring { stroke: none; }
+.board .piece circle.face-edge { fill: none; stroke: rgba(23, 27, 50, .85); stroke-width: 3; }
+.board .piece circle.edge { fill: none; stroke: var(--ink); stroke-width: 4; }
+.board .piece.active circle.edge { stroke: var(--gold); stroke-width: 7; }
+.board .piece .name-tag { display: none; }
+.board .piece.active .name-tag { display: block; }
+.board .piece .name-tag text { font-family: var(--display); fill: var(--cream); paint-order: stroke; stroke: var(--ink); stroke-width: 7px; stroke-linejoin: round; }
+/* The "whose turn" panel is solid, so the scoreboard never shows through it. */
+.turn-focus { background: #09112a; }
+/* With a card on screen, the countdown sits above it instead of hiding behind it. */
+.card-up .timer { top: 20px; z-index: 12; width: 900px; left: 510px; }
+.card-up .overlay { padding-top: 64px; }
+.screen-game.card-up .card { max-height: 900px; }
+/* Alec steps aside when a card is up, so he never covers the answers. */
+.host.on-card { left: 6px; top: 800px; width: 190px; height: 250px; }
+/* Reading together: the question alone, a touch larger. */
+.screen-game .card .q-text.q-reading { font-size: clamp(44px, 3.3vw, 64px); }
+/* "Allow it?" */
+.appeal-vs { display: flex; align-items: stretch; gap: 20px; margin: 10px 0 18px; }
+.appeal-side { flex: 1; background: #fff; border: var(--outline); border-radius: 22px; padding: 16px 24px; display: flex; flex-direction: column; gap: 6px; }
+.appeal-side.real { background: #C9F5CF; }
+.appeal-side small { font-size: 24px; opacity: .75; }
+.appeal-side b { font-family: var(--display); font-size: 48px; line-height: 1.1; overflow-wrap: anywhere; }
+.appeal-v { align-self: center; font-family: var(--display); font-size: 44px; color: #D7263D; }
+/* The answering player's big win or lose face. */
+.big-pose { float: right; display: flex; flex-direction: column; align-items: center; gap: 6px; margin: -6px 0 10px 24px; animation: pop .4s ease-out; }
+.big-pose .avatar { box-shadow: 0 0 0 6px var(--gold), 0 10px 22px rgba(0, 0, 0, .35); }
+.big-pose.lost .avatar { box-shadow: 0 0 0 6px #D7263D, 0 10px 22px rgba(0, 0, 0, .35); }
+.big-pose span { font-family: var(--display); font-size: 32px; }
+.callout { font-family: var(--display); font-size: 40px; color: #7B4DFF; margin: 14px 0 0; text-align: center; animation: pop .45s ease-out; }
+.mate-line { font-family: var(--display); font-size: 32px; color: #0e733c; margin: -8px 0 18px; }
+.prediction.won { background: #C9F5CF; }
+.bets-label { font-family: var(--display); font-size: 28px; align-self: center; }
+/* Chat pause: a fun fact or a water break. */
+.chat-fact { font-style: normal; font-size: 24px; line-height: 1.25; color: #0e5a73; margin-top: 4px; }
+.chat-fact[hidden] { display: none; }
+/* Pub mode forfeits: a strip across the top. */
+.forfeits { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); z-index: 14; max-width: 1500px; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px 18px;
+  background: #fff3b0; color: var(--ink); border: 5px solid var(--ink); border-radius: 22px; box-shadow: 0 8px 0 var(--ink); padding: 10px 22px; font-size: 28px; animation: pop .35s ease-out; }
+.forfeits[hidden] { display: none; }
+.forfeits b { font-family: var(--display); font-size: 30px; color: #B5560B; }
+.forfeits span { font-family: var(--display); }
+.forfeits small { flex-basis: 100%; text-align: center; font-size: 19px; opacity: .75; }
+.card-up .forfeits { top: auto; bottom: 14px; }
+.over-forfeit { font-size: 32px !important; background: #fff3b0; color: var(--ink); border: var(--outline); border-radius: 18px; padding: 10px 22px !important; }
+/* Heckles float up the sides of the screen. */
+.heckles { position: absolute; inset: 0; pointer-events: none; z-index: 30; overflow: hidden; }
+.heckle { position: absolute; bottom: 60px; display: flex; flex-direction: column; align-items: center; gap: 2px; animation: heckleUp 3.2s ease-out forwards; }
+.heckle-emoji { font-size: 86px; line-height: 1; filter: drop-shadow(0 4px 6px rgba(0, 0, 0, .5)); }
+@keyframes heckleUp { 0% { transform: translateY(40px) scale(.6); opacity: 0; } 12% { transform: translateY(0) scale(1.1); opacity: 1; } 80% { opacity: 1; } 100% { transform: translateY(-640px) scale(1); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .heckle { animation-duration: 2s; } }
+.lobby-settings { grid-template-columns: repeat(4, 1fr); }
+.lobby-settings .toggle span { font-size: 18px; }
+/* Lobby: eight settings and two presets still fit on one 1080p screen. */
+.screen-lobby { padding: 48px 80px 40px; }
+.lobby-title { margin-bottom: 14px; }
+.lobby-player { gap: 6px; padding: 10px 8px; }
+.lobby-empty { min-height: 130px; }
+.lobby-settings { margin: 16px 0; gap: 10px; }
+.lobby-settings .toggle { padding: 10px 14px; gap: 2px; }
+.lobby-settings .toggle b { font-size: 23px; }
+.lobby-settings .toggle span { font-size: 17px; line-height: 1.2; }
+.lobby-start { gap: 12px; align-items: center; }
+.lobby-start #first-game, .lobby-start #pub-night, .lobby-start #btn-howto-lobby { font-size: 24px; padding: 12px 20px; }
+.lobby-start #btn-start { font-size: 34px; padding: 16px 36px; }
+.lobby-hint { flex-basis: 100%; margin: 4px 0 0; }
+/* Forfeits shown inside a card */
+.forfeits-inline { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 18px; margin-top: 18px; background: #fff3b0; border: var(--outline); border-radius: 18px; padding: 10px 18px; font-size: 28px; }
+.forfeits-inline b { font-family: var(--display); font-size: 30px; color: #B5560B; }
+.forfeits-inline span { font-family: var(--display); }
+.forfeits-inline small { flex-basis: 100%; text-align: center; font-size: 19px; opacity: .75; }

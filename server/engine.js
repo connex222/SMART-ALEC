@@ -13,6 +13,19 @@ const phase3 = require('./games/phase3');
 const phase4 = require('./games/phase4');
 const phase5 = require('./games/phase5');
 const {SHOWDOWN_KINDS} = require('./layout');
+const FUN_FACTS = require('../data/fib-facts.json')
+  .filter(f => f.familyFriendly !== false && /___/.test(f.question) && f.answer)
+  // Skip the sums ("48 groups of 7 objects contain ___ objects"): not much to talk about.
+  .filter(f => (String(f.question).match(/\d+/g) || []).length < 2 && !/\b(groups? of|multipl|divided|plus|minus|times|sum of|squared)\b/i.test(f.question))
+  .filter(f => !/\bcontains? this many\b|-sided shape/i.test(f.question))
+  // A number worked out from another number ("___ seconds in 6 minutes") is a sum, not a fact.
+  .filter(f => !(/^\d[\d,.]*$/.test(String(f.answer).trim()) && /\d/.test(f.question)))
+  .map(f => {
+    const q = String(f.question).trim();
+    // Fill the blank: "...has ___ squares" -> "...has 64 squares". "...this many sections ___" -> "...this many sections: 20".
+    const filled = /\bthis\b[^_]*___\W*$/i.test(q) ? q.replace(/\s*___(\W*)$/, `: ${f.answer}$1`) : q.replace('___', f.answer);
+    return /[.!?]$/.test(filled) ? filled : filled + '.';
+  });
 
 /* ---------- timings (ms) ---------- */
 const T = Object.freeze({
@@ -20,12 +33,36 @@ const T = Object.freeze({
   RISK: 10000, ANSWER_CHOICE: 20000, ANSWER_TYPED: 30000, REVEAL: 3800,
   STEAL: 10000, GROUP: 15000, GROUP_REVEAL: 4200, CHOOSE: 15000, CARD: 2600,
   PREDICT: 12000, FINAL_FULL: 60000, FINAL_QUICK: 40000, FINAL_RESULT: 5500, TURN_END: 1800,
+  // Everyone else's last chance to play along once the active player has answered.
+  ALONG_LAST: 12000,
+  // Reading time before the options and the clock appear: a base plus a little per word.
+  READ_BASE: 2000, READ_PER_WORD: 300, READ_MIN: 3000, READ_MAX: 12000,
+  // "Allow it?" vote on a typed answer that was marked wrong.
+  APPEAL: 15000,
+  // Ask a mate: extra time to confer out loud.
+  MATE_EXTRA: 10000,
+  // Pub mode: a water reminder this often.
+  WATER_EVERY: 20 * 60_000,
 });
 const BRAINS = Object.freeze({
   PASS_GO: 1, SAFE_OWNED: 1, SMART_NEW_BONUS: 2, SMART_OWNED: 3, STEAL_FIRST: 2, STEAL_SECOND: 1,
   LIGHTNING: [3, 2, 1], FREE_FOR_ALL: 3, SHOWDOWN: 4, SHOWDOWN_FLOOR: 2, JACKPOT: 2,
   TOKEN_PRICE: 10, BET_MAX: 10, PREDICT_EXACT: 2, NO_STEAL_TARGET: 2, MINIGAME_WIN: 3, SPOTLIGHT_PICK: 1,
+  // Lightning and Free-for-All: everyone who is right scores at least this, the fastest score more.
+  GROUP_RIGHT: 1,
+  // "Will they get it?" bets on Double or Nothing, and Ask a mate.
+  BET_RIGHT: 1, MATE: 1,
 });
+// Pub mode (adults only): a forfeit is always "Sip or Skip", and no one takes more than this per turn.
+const SIP_CAP = 3;
+const FINAL_FORFEITS = [
+  'sings their next answer, whatever it is',
+  'talks in an accent of the table’s choosing until their next turn',
+  'does their best Alec impression: “Ooh, so close!”',
+  'raises a toast to the leader',
+  'must start every sentence with “Well, actually…” until their next turn',
+  'gives a 10-second victory speech… for losing',
+];
 
 /* ---------- small helpers ---------- */
 function fail(code, message) { const e = new Error(message); e.code = code; throw e; }
@@ -45,8 +82,8 @@ const required = room => (room.settings.quickGame ? 4 : 6);
  */
 const PACE = {
   normal:   {slow: 1,    intro: T.INTRO, landed: T.LANDED, reveal: T.REVEAL, group: T.GROUP_REVEAL, mini: T.GROUP_REVEAL, chat: 0,     chatEveryTurn: false},
-  sociable: {slow: 1.25, intro: 5500,    landed: 2000,     reveal: 6000,     group: 6000,           mini: 6500,           chat: 5000,  bigChat: 9000, chatEveryTurn: true},
-  relaxed:  {slow: 1.8,  intro: 6500,    landed: 2400,     reveal: 8500,     group: 9000,           mini: 10000,          chat: 15000, chatEveryTurn: true},
+  sociable: {slow: 1.25, intro: 5500,    landed: 2000,     reveal: 8000,     group: 8000,           mini: 8000,           chat: 5000,  bigChat: 15000, chatEveryTurn: true},
+  relaxed:  {slow: 1.8,  intro: 6500,    landed: 2400,     reveal: 10000,    group: 10000,          mini: 10000,          chat: 20000, chatEveryTurn: true},
 };
 const pace = room => PACE[room.settings.timerSpeed] || PACE.sociable;
 const slow = room => pace(room).slow;
@@ -65,11 +102,31 @@ function requireActive(room, id) { if (b(room).activeId !== id) fail('TURN', 'It
 function addBrains(room, id, n) { const p = player(room, id); if (p) p.brains = Math.max(0, (p.brains || 0) + n); }
 function giveToken(room, id, cat) { const p = player(room, id); if (p && !p.tokens.includes(cat)) { p.tokens.push(cat); bigMoment(room); return true; } return false; }
 function randomCategory(rng) { return L.CATEGORY_IDS[rng(L.CATEGORY_IDS.length)]; }
+const online = room => room.players.filter(p => p.socketId);
+
+/* ---------- Pub mode: "Sip or Skip" forfeits (adults only, off by default) ----------
+ * Forfeits are only ever shown, never enforced: any drink counts, and anyone can skip.
+ * `who` is a player id, or null for the whole table. No one is given more than SIP_CAP
+ * sips in one turn. */
+function forfeit(room, who, sips, text, tag = null) {
+  if (!room.settings.pubMode) return;
+  const g = b(room);
+  g.forfeits = g.forfeits || [];
+  g.sipCount = g.sipCount || {};
+  if (who && sips) {
+    const had = g.sipCount[who] || 0;
+    sips = Math.max(0, Math.min(sips, SIP_CAP - had));
+    if (!sips) return;
+    g.sipCount[who] = had + sips;
+  }
+  g.forfeits.push({who: who || null, sips: sips || 0, text, ...(tag ? {tag} : {})});
+}
+const sipText = n => `${n} sip${n === 1 ? '' : 's'}`;
 
 /* ---------- start ---------- */
 function start(room, now = Date.now(), rng = crypto.randomInt) {
   if (room.players.length < 2) fail('PLAYERS', 'You need at least two players.');
-  for (const p of room.players) { p.position = 0; p.brains = 0; p.sparks = 0; p.tokens = []; }
+  for (const p of room.players) { p.position = 0; p.brains = 0; p.sparks = 0; p.tokens = []; p.mateUsed = false; }
   const order = seats(room);
   room.phase = 'board';
   room.board = {
@@ -88,6 +145,7 @@ function beginTurn(room, now) {
   g.turnNo += 1;
   g.miniResult = null;
   g.dice = null; g.moveOptions = null; g.move = null; g.question = null; g.special = null; g.final = null;
+  g.forfeits = []; g.sipCount = {}; g.fact = null; g.water = false;
   const p = player(room, g.activeId);
   const canFinal = p.tokens.length >= required(room);
   banner(room, canFinal ? `${p.name} has every token they need. Roll, or go for Smart Alec?` : `${p.name}'s turn. Roll the die!`);
@@ -109,6 +167,13 @@ function endTurn(room, now, text) {
   const chat = pc.chat > 0 && (pc.chatEveryTurn || moment);
   g.bigMoment = false;
   g.chat = chat ? {ready: []} : null;
+  // Something to talk about while the table catches its breath.
+  g.fact = chat && FUN_FACTS.length ? FUN_FACTS[crypto.randomInt(FUN_FACTS.length)] : null;
+  // Pub mode: Alec reminds everyone to drink some water now and then.
+  if (room.settings.pubMode) {
+    g.lastWaterAt = g.lastWaterAt ?? g.startedAt;
+    if (now - g.lastWaterAt >= T.WATER_EVERY) { g.water = true; g.lastWaterAt = now; }
+  }
   setStep(room, 'turnEnd', now, chat ? (moment ? (pc.bigChat || pc.chat) : pc.chat) : T.TURN_END);
 }
 
@@ -212,12 +277,23 @@ function askDirect(room, kind, category, mode, now, rng) {
   openQuestion(room, now);
 }
 
+/** How long everyone gets to read a question (shown alone, no options, no clock). */
+function readingMs(item) {
+  const words = String(item.q || '').trim().split(/\s+/).length;
+  return Math.max(T.READ_MIN, Math.min(T.READ_MAX, T.READ_BASE + words * T.READ_PER_WORD));
+}
+/**
+ * At Sociable and Leisurely pace every question is first read together: the TV shows
+ * the question alone (and Alec reads it out), then the options and the clock appear.
+ * Brisk pace keeps the original quick-fire start.
+ */
 function openQuestion(room, now, read = true) {
   const q = room.board.question;
   const item = Q.get(q.id);
-  const words = [item.q, ...(q.mode === 'choice' ? item.opts : [])].join(' ').trim().split(/\s+/).length;
-  if (read && room.settings.timerSpeed !== 'normal' && words >= 32) {
-    return setStep(room, 'reading', now, 5000);
+  if (read && room.settings.timerSpeed !== 'normal') return setStep(room, 'reading', now, readingMs(item));
+  if (q.participants) {
+    // Lightning, Free-for-All and question Showdowns: everyone answers at once.
+    return setStep(room, 'group', now, Math.round(T.GROUP * slow(room)));
   }
   setStep(room, 'question', now, Math.round((q.mode === 'typed' ? T.ANSWER_TYPED : T.ANSWER_CHOICE) * slow(room)));
 }
@@ -244,7 +320,7 @@ function answerQuestion(room, id, payload, now) {
     q.answers[id] = {choice, correct, at: now};
   }
   if (room.settings.timerSpeed !== 'normal' && ['turn', 'jackpot'].includes(q.kind) && awaitingPlayAlong(room, q)) {
-    g.deadline = Math.min(g.deadline, now + 8000);
+    g.deadline = Math.min(g.deadline, now + T.ALONG_LAST);
     g.version++;
     return;
   }
@@ -260,6 +336,7 @@ function answerAlong(room, id, payload, now) {
   const q = b(room).question;
   if (!['turn', 'jackpot'].includes(q.kind)) fail('TURN', 'This question is for the player whose turn it is.');
   if (!player(room, id)) fail('TURN', 'You are not in this game.');
+  if (q.mate === id) fail('TURN', 'You are helping out loud on this one.');
   q.along = q.along || {};
   if (q.along[id]) fail('DONE', 'You have already locked in.');
   const view = Q.get(q.id), choice = payload.choice;
@@ -300,28 +377,98 @@ function revealQuestion(room, now) {
     addBrains(room, p.id, correct ? bet : -bet);
     if (bet) bigMoment(room);
     text = correct ? `Doubled! ${p.name} wins ${bet} Brains.` : `Nothing! ${p.name} loses ${bet} Brains.`;
+    if (!correct && bet) forfeit(room, p.id, 2, `${p.name}: ${sipText(2)} for losing the bet`, 'wrong');
+    // "Will they get it?" bets from everyone watching.
+    const backers = Object.entries(q.bets || {}).filter(([, yes]) => yes === correct).map(([pid]) => pid);
+    for (const pid of backers) addBrains(room, pid, BRAINS.BET_RIGHT);
+    q.betWinners = backers;
+    for (const [pid, yes] of Object.entries(q.bets || {})) if (yes !== correct) forfeit(room, pid, 1, `${nameOf(room, pid)}: ${sipText(1)} for a bad bet`);
   }
+  if (correct && q.mate) {
+    addBrains(room, q.mate, BRAINS.MATE);
+    text = `${text || 'Correct!'} ${nameOf(room, q.mate)} helped: +${BRAINS.MATE} Brain.`;
+  }
+  if (!correct && ['turn', 'jackpot'].includes(q.kind)) forfeit(room, p.id, 1, `${p.name}: ${sipText(1)}`, 'wrong');
   q.resultText = text || (q.result === 'timeout' ? `Time's up, ${p.name}!` : `Wrong, ${p.name}!`);
   banner(room, q.resultText, correct ? 'good' : 'bad');
-  setStep(room, 'reveal', now, pace(room).reveal);
+  // The long hold is for seeing the answer. A miss that goes on to the Bonus Steal keeps the
+  // answer secret, so that screen is short; the steal's own reveal gets the full hold.
+  setStep(room, 'reveal', now, q.revealed ? pace(room).reveal : Math.min(pace(room).reveal, T.REVEAL + 700));
 }
 
 function afterReveal(room, now, rng) {
   const g = b(room), q = g.question;
   const stealable = (q.kind === 'turn' || q.kind === 'jackpot') && q.result !== 'right';
-  const others = room.players.filter(p => p.id !== q.forId);
+  // The mate who helped can't then steal the same question.
+  const others = room.players.filter(p => p.id !== q.forId && p.id !== q.mate);
   if (stealable && others.length) {
     // Answers locked in while playing along count first, so they beat anyone who answers now.
     const answers = {};
     for (const [pid, a] of Object.entries(q.along || {})) if (others.some(p => p.id === pid)) answers[pid] = {...a};
-    g.question = {kind: 'steal', category: q.category, id: q.id, mode: 'choice', forId: null, participants: others.map(p => p.id), answers, revealed: false, fromId: q.forId, fromAlong: Object.keys(answers)};
+    const mine = q.answers[q.forId];
+    g.question = {kind: 'steal', category: q.category, id: q.id, mode: 'choice', forId: null, participants: others.map(p => p.id), answers, revealed: false, fromId: q.forId, fromAlong: Object.keys(answers),
+      // Kept for the reveal ("who picked what") and for the "Allow it?" vote on a typed answer.
+      fromChoice: mine?.choice ?? null, fromTyped: q.mode === 'typed' && mine?.text ? {text: mine.text, kind: q.kind} : null};
     banner(room, 'Up for grabs! Fastest correct answer steals 2 Brains.', 'big');
     setStep(room, 'steal', now, Math.round(T.STEAL * slow(room)));
     const waiting = others.filter(p => !answers[p.id] && p.socketId);
     if (!waiting.length) settleGroup(room, now);
     return;
   }
+  if (q.kind === 'double' && q.result === 'wrong' && q.answers[q.forId]?.text && startAppeal(room, now, {text: q.answers[q.forId].text, kind: 'double'}, q.forId)) return;
   endTurn(room, now, q.resultText);
+}
+
+/* ---------- "Allow it?": the table votes on a typed answer that was marked wrong ---------- */
+function startAppeal(room, now, typed, forId) {
+  const g = b(room), q = g.question;
+  const voters = online(room).filter(p => p.id !== forId);
+  if (!voters.length) return false;
+  q.revealed = true;
+  q.appeal = {forId, text: typed.text, kind: typed.kind, votes: {}, outcome: null, resultBefore: q.resultText || ''};
+  banner(room, `${nameOf(room, forId)} said “${typed.text}”. Allow it? Vote on your phones!`, 'big');
+  setStep(room, 'appeal', now, T.APPEAL);
+  return true;
+}
+function voteAppeal(room, id, allow, now) {
+  const g = b(room), a = g.question?.appeal;
+  if (!a || a.outcome) fail('STEP', 'There is nothing to vote on.');
+  if (id === a.forId) fail('TURN', 'You cannot vote on your own answer.');
+  if (!player(room, id)) fail('TURN', 'You are not in this game.');
+  if (typeof allow !== 'boolean') fail('INPUT', 'Vote yes or no.');
+  a.votes[id] = allow;
+  g.version += 1;
+  const voters = online(room).filter(p => p.id !== a.forId);
+  if (voters.every(p => typeof a.votes[p.id] === 'boolean')) settleAppeal(room, now);
+}
+function settleAppeal(room, now) {
+  const g = b(room), q = g.question, a = q.appeal, p = player(room, a.forId);
+  const votes = Object.values(a.votes);
+  const yes = votes.filter(Boolean).length, no = votes.length - yes;
+  a.yes = yes; a.no = no;
+  a.outcome = yes > no ? 'allowed' : 'denied';
+  let text;
+  if (a.outcome === 'allowed') {
+    bigMoment(room);
+    // The answer counts after all, so its "wrong answer" forfeit is cancelled.
+    const cancelled = (g.forfeits || []).filter(f => f.tag === 'wrong' && f.who === a.forId);
+    g.forfeits = (g.forfeits || []).filter(f => !cancelled.includes(f));
+    for (const f of cancelled) if (g.sipCount?.[f.who]) g.sipCount[f.who] -= f.sips;
+    if (a.kind === 'double') {
+      const bet = g.special?.bet || 0;
+      addBrains(room, p.id, bet * 2);   // give back the lost bet, then pay out
+      text = `Allowed ${yes}–${no}! ${p.name} wins ${bet} Brains after all.`;
+    } else {
+      const isNew = giveToken(room, p.id, q.category);
+      addBrains(room, p.id, isNew ? BRAINS.SMART_NEW_BONUS : BRAINS.SMART_OWNED);
+      text = isNew ? `Allowed ${yes}–${no}! ${p.name} wins the ${catName(q.category)} token and 2 Brains.` : `Allowed ${yes}–${no}! ${p.name} earns ${BRAINS.SMART_OWNED} Brains.`;
+    }
+  } else {
+    text = votes.length ? `Not allowed, ${no}–${yes}. Hard luck, ${p.name}!` : `Nobody voted, so it stands. Hard luck, ${p.name}!`;
+  }
+  q.resultText = text;
+  banner(room, text, a.outcome === 'allowed' ? 'good' : 'bad');
+  setStep(room, 'appealResult', now, pace(room).reveal);
 }
 
 /* ---------- group questions: Bonus Steal, Lightning, Free-for-All, Showdown ---------- */
@@ -329,12 +476,12 @@ function startGroup(room, kind, category, participants, now, rng) {
   const g = b(room);
   g.question = {kind, category, id: Q.pick(room, category, rng), mode: 'choice', forId: null, participants, answers: {}, revealed: false};
   const labels = {
-    lightning: 'Lightning Round! Everyone answers. Fastest three correct score 3, 2 and 1 Brains.',
-    freeforall: 'Free-for-All! Fastest correct answer wins 3 Brains.',
+    lightning: 'Lightning Round! Everyone who is right scores. Fastest three get 3, 2 and 1 Brains.',
+    freeforall: 'Free-for-All! Fastest right answer wins 3 Brains, everyone else who is right gets 1.',
     showdown: `Showdown: ${participants.map(id => nameOf(room, id)).join(' v ')}. Fastest correct takes 4 Brains!`,
   };
   banner(room, labels[kind] || 'Everyone answers!', 'big');
-  setStep(room, kind === 'steal' ? 'steal' : 'group', now, Math.round(T.GROUP * slow(room)));
+  openQuestion(room, now);
 }
 
 function answerGroup(room, id, payload, now) {
@@ -360,17 +507,20 @@ function settleGroup(room, now) {
   // Record group answers. In a steal, play-along answers were already counted.
   for (const [pid, a] of Object.entries(q.answers)) if (!(q.kind === 'steal' && q.fromAlong && q.fromAlong.includes(pid))) stats.record(q.id, a.correct);
   const awards = {};
-  const give = (id, n) => { if (n) { addBrains(room, id, n); awards[id] = (awards[id] || 0) + n; } };
+  const give = (id, n) => { if (id && n) { addBrains(room, id, n); awards[id] = (awards[id] || 0) + n; } };
   let text;
+  const rest = ranked.length > 3 ? ` Everyone else who got it: +${BRAINS.GROUP_RIGHT}.` : '';
   if (q.kind === 'steal') {
     give(ranked[0], BRAINS.STEAL_FIRST); give(ranked[1], BRAINS.STEAL_SECOND);
     text = ranked.length ? `${nameOf(room, ranked[0])} steals 2 Brains${ranked[1] ? `, ${nameOf(room, ranked[1])} gets 1` : ''}.` : 'Nobody got it!';
+    if (ranked.length) forfeit(room, null, 0, `${nameOf(room, ranked[0])} hands out ${sipText(2)}`);
   } else if (q.kind === 'lightning') {
-    ranked.slice(0, 3).forEach((id, i) => give(id, BRAINS.LIGHTNING[i]));
-    text = ranked.length ? ranked.slice(0, 3).map((id, i) => `${nameOf(room, id)} +${BRAINS.LIGHTNING[i]}`).join(', ') : 'Nobody got it!';
+    // Everyone who is right scores; the fastest three score more. Slow readers still get something.
+    ranked.forEach((id, i) => give(id, BRAINS.LIGHTNING[i] ?? BRAINS.GROUP_RIGHT));
+    text = ranked.length ? ranked.slice(0, 3).map((id, i) => `${nameOf(room, id)} +${BRAINS.LIGHTNING[i]}`).join(', ') + '.' + rest : 'Nobody got it!';
   } else if (q.kind === 'freeforall') {
-    give(ranked[0], BRAINS.FREE_FOR_ALL);
-    text = ranked.length ? `${nameOf(room, ranked[0])} wins 3 Brains!` : 'Nobody got it!';
+    ranked.forEach((id, i) => give(id, i === 0 ? BRAINS.FREE_FOR_ALL : BRAINS.GROUP_RIGHT));
+    text = ranked.length ? `${nameOf(room, ranked[0])} wins 3 Brains!${ranked.length > 1 ? ` Everyone else who got it: +${BRAINS.GROUP_RIGHT}.` : ''}` : 'Nobody got it!';
   } else if (q.kind === 'showdown') {
     const [winner] = ranked;
     if (winner) {
@@ -382,6 +532,7 @@ function settleGroup(room, now) {
       text = take ? `${nameOf(room, winner)} wins the Showdown and takes ${take} Brains from ${lp.name}!` : `${nameOf(room, winner)} wins the Showdown! +${BRAINS.SHOWDOWN_FLOOR} Brains.`;
     } else text = 'Showdown ends level. Nobody got it!';
   }
+  if (!ranked.length) forfeit(room, null, 1, `Nobody got it: everyone takes ${sipText(1)}`);
   q.awards = awards;
   q.resultText = text;
   banner(room, text, ranked.length ? 'good' : 'bad');
@@ -494,7 +645,9 @@ function chooseSpecial(room, index, now, rng) {
  * The NOGGIN engines run unchanged. They keep their state in room.board.minigame
  * or room.board.showdown and call finishTurn() when they end. NOGGIN pays out
  * "Sparks"; Smart Alec ignores those and pays Brains by its own rules instead. */
-const MINI_CATEGORIES = ['speed', 'brain', 'create', 'together'];
+// Weighted towards the games that get people talking and laughing (create: drawing,
+// captions, fibs; together: mind-meld, majority rules...) over pure reflex games.
+const MINI_CATEGORIES = ['speed', 'brain', 'create', 'create', 'together', 'together'];
 const NOGGIN_KINDS = Object.keys(SHOWDOWN_KINDS).map(Number);   // corner indexes 6, 10, 18, 22
 function gameTitle(room, game) { return game.title || (phase3.SPECS[game.id] ? phase3.titleFor(room, game.id) : phase4.SPECS[game.id]?.name) || 'Mini-game'; }
 function syncSparks(room) { for (const p of room.players) p.sparks = p.brains || 0; }
@@ -526,7 +679,7 @@ function finishNoggin(room, now, winners, game, kind) {
   game = {...game, title: gameTitle(room, game)};
   const won = [...new Set(winners || [])].filter(id => room.players.some(p => p.id === id));
   const awards = {};
-  const give = (id, n) => { if (n) { addBrains(room, id, n); awards[id] = (awards[id] || 0) + n; } };
+  const give = (id, n) => { if (id && n) { addBrains(room, id, n); awards[id] = (awards[id] || 0) + n; } };
   let text;
   if (kind === 'showdown') {
     const [winner] = won.length === 1 ? won : [];
@@ -536,6 +689,7 @@ function finishNoggin(room, now, winners, game, kind) {
       addBrains(room, loser, -take);
       give(winner, take || BRAINS.SHOWDOWN_FLOOR);
       if (take) awards[loser] = -take;
+      forfeit(room, loser, 2, `${nameOf(room, loser)}: ${sipText(2)} for losing the Showdown`);
       for (const [pid, pick] of Object.entries(game.cheers || {})) if (pick === winner) give(pid, BRAINS.SPOTLIGHT_PICK);
       text = `${nameOf(room, winner)} wins ${game.title}${take ? ` and takes ${take} Brains from ${nameOf(room, loser)}` : ` and gets ${BRAINS.SHOWDOWN_FLOOR} Brains`}!`;
     } else text = `${game.title} ends in a draw. Nobody loses Brains.`;
@@ -685,6 +839,7 @@ function finishFinal(room, now) {
   for (const [pid, n] of Object.entries(f.predictions)) if (n === score) addBrains(room, pid, BRAINS.PREDICT_EXACT);
   if (f.outcome === 'lose') {
     bigMoment(room);
+    forfeit(room, p.id, 0, `Alec’s forfeit: ${p.name} ${FINAL_FORFEITS[crypto.randomInt(FINAL_FORFEITS.length)]}`);
     banner(room, `So close! ${p.name} got ${score} of ${f.ids.length} and needed ${f.need}. Try again next turn!`, 'bad');
   } else {
     banner(room, score === f.ids.length ? `${score} out of ${score}! ${p.name} is SMART ALEC!` : `${score} out of ${f.ids.length}! ${p.name} is SMART ALEC!`, 'big');
@@ -704,6 +859,8 @@ function finishGame(room, now, winnerId, reason) {
   g.endReason = reason;
   g.endedAt = now;
   room.phase = 'over';
+  g.forfeits = [];
+  if (room.settings.pubMode) forfeit(room, null, 0, `${nameOf(room, g.winnerId)} hands out a sip to everyone. Cheers!`);
   banner(room, reason === 'time' ? `Time's up! ${nameOf(room, g.winnerId)} wins on tokens.` : `${nameOf(room, g.winnerId)} is crowned SMART ALEC!`, 'big');
   setStep(room, 'over', now, null);
 }
@@ -713,6 +870,9 @@ function choose(room, id, payload = {}, now = Date.now(), rng = crypto.randomInt
   const g = b(room);
   const step = g.step;
   if (payload.action === 'final') return goFinal(room, id, now, rng);
+  if (step === 'appeal') return voteAppeal(room, id, payload.option === 'yes' ? true : payload.option === 'no' ? false : null, now);
+  if (payload.action === 'bet') return placeBet(room, id, payload.option, now);
+  if (payload.action === 'mate') return askMate(room, id, payload.option, now);
   if (step === 'direction') { requireActive(room, id); return pickMove(room, payload.option, now); }
   if (step === 'risk') { requireActive(room, id); return chooseRisk(room, payload.option, now, rng); }
   if (step === 'special') { requireActive(room, id); return chooseSpecial(room, payload.option, now, rng); }
@@ -722,11 +882,46 @@ function choose(room, id, payload = {}, now = Date.now(), rng = crypto.randomInt
 
 function answer(room, id, payload = {}, now = Date.now()) {
   const step = b(room).step;
+  if (step === 'reading') fail('STEP', 'Read it first: the options appear in a moment.');
   if (['question','steal','group'].includes(step) && now > b(room).deadline) fail('LATE', 'Time is up.');
   if (step === 'question') return b(room).question.forId === id ? answerQuestion(room, id, payload, now) : answerAlong(room, id, payload, now);
   if (step === 'steal' || step === 'group') return answerGroup(room, id, payload, now);
   if (step === 'final') return answerFinal(room, id, payload, now);
   fail('STEP', 'There is no question to answer right now.');
+}
+
+/** "Will they get it?": on Double or Nothing, everyone watching bets yes or no before the answer. */
+function placeBet(room, id, option, now) {
+  const g = b(room), q = g.question;
+  if (!q || q.kind !== 'double' || !['reading', 'question'].includes(g.step)) fail('STEP', 'Betting is closed.');
+  if (id === q.forId) fail('TURN', 'You cannot bet on yourself.');
+  if (!player(room, id)) fail('TURN', 'You are not in this game.');
+  if (!['yes', 'no'].includes(option)) fail('INPUT', 'Bet yes or no.');
+  q.bets = q.bets || {};
+  if (q.bets[id] !== undefined) fail('DONE', 'You have already bet.');
+  q.bets[id] = option === 'yes';
+  g.version += 1;
+}
+/**
+ * Ask a mate: once per game, the player answering can pick someone to confer with out loud.
+ * The clock gets a little longer, and if the answer is right the mate gets a Brain too.
+ * `option` is the mate's seat number.
+ */
+function askMate(room, id, option, now) {
+  const g = b(room), q = g.question, p = player(room, id);
+  if (!q || !['turn', 'jackpot', 'double'].includes(q.kind) || !['reading', 'question'].includes(g.step)) fail('STEP', 'You can only ask a mate during your own question.');
+  if (q.forId !== id) fail('TURN', 'Only the player answering can ask a mate.');
+  if (q.answers[id]) fail('DONE', 'You have already answered.');
+  if (p.mateUsed) fail('DONE', 'You have already used Ask a mate this game.');
+  if (q.mate) fail('DONE', 'You already have a mate on this one.');
+  const mate = room.players.find(x => x.seat === option && x.id !== id);
+  if (!mate) fail('OPTION', 'Pick someone to ask.');
+  p.mateUsed = true;
+  q.mate = mate.id;
+  if (q.along?.[mate.id]) delete q.along[mate.id];   // they confer now instead of playing along
+  if (g.step === 'question') g.deadline += T.MATE_EXTRA;
+  banner(room, `${p.name} asks ${mate.name} for help. Confer out loud!`, 'big');
+  g.version += 1;
 }
 
 /* ---------- the clock ---------- */
@@ -740,10 +935,17 @@ function onDeadline(room, now, rng) {
     case 'landed': return resolveLanding(room, now, rng);
     case 'risk': return chooseRisk(room, 'safe', now, rng);
     case 'reading': return openQuestion(room, now, false);
+    case 'appeal': return settleAppeal(room, now);
+    case 'appealResult': return endTurn(room, now, g.question?.resultText);
     case 'question': return revealQuestion(room, now);
     case 'reveal': return afterReveal(room, now, rng);
     case 'steal': case 'group': return settleGroup(room, now);
-    case 'groupReveal': return endTurn(room, now, g.question?.resultText);
+    case 'groupReveal': {
+      // A typed answer marked wrong: once the steal is over and the answer is shown, the table can overrule the marking.
+      const ft = g.question?.kind === 'steal' && g.question.fromTyped;
+      if (ft && startAppeal(room, now, ft, g.question.fromId)) return undefined;
+      return endTurn(room, now, g.question?.resultText);
+    }
     case 'miniResult': return endTurn(room, now, g.miniResult?.text);
     case 'special': return chooseSpecial(room, Math.max(0, defaultSpecial(room)), now, rng);
     case 'predict': return startFinal(room, now);
@@ -840,7 +1042,8 @@ function publicQuestion(room, viewerId) {
   const g = b(room), q = g.question;
   if (!q || !q.id) return q ? {kind: q.kind, category: q.category, mode: q.mode, forId: q.forId} : null;
   const playingAlong = g.step === 'question' && viewerId && viewerId !== q.forId && ['turn', 'jackpot'].includes(q.kind);
-  const showOptions = q.mode === 'choice' || q.revealed || g.step === 'steal' || playingAlong;
+  // While reading together, nobody sees the options yet.
+  const showOptions = g.step !== 'reading' && (q.mode === 'choice' || q.revealed || g.step === 'steal' || playingAlong);
   const view = Q.publicView(q.id, {options: showOptions, reveal: q.revealed});
   const answers = {};
   for (const [pid, a] of Object.entries(q.answers)) {
@@ -852,6 +1055,14 @@ function publicQuestion(room, viewerId) {
     kind: q.kind, category: q.category, mode: q.mode, forId: q.forId, participants: q.participants || null,
     along: Object.keys(q.along || {}), myAlong: viewerId && q.along?.[viewerId] ? q.along[viewerId].choice : null,
     ...view, answers, revealed: q.revealed, result: q.result || null, resultText: q.resultText || null, awards: q.awards || null,
+    mate: q.mate || null, fromId: q.fromId || null,
+    // The original A-D pick of the player whose question was stolen, once the answer is out.
+    fromChoice: q.revealed ? (q.fromChoice ?? null) : null,
+    bets: q.kind === 'double' ? Object.fromEntries(Object.entries(q.bets || {}).map(([pid, yes]) => [pid, q.revealed || pid === viewerId ? yes : true])) : null,
+    betWinners: q.betWinners || null,
+    appeal: q.appeal ? {forId: q.appeal.forId, text: q.appeal.text, outcome: q.appeal.outcome, yes: q.appeal.yes ?? null, no: q.appeal.no ?? null,
+      voted: Object.keys(q.appeal.votes).length, voters: online(room).filter(p => p.id !== q.appeal.forId).length,
+      mine: viewerId && viewerId in q.appeal.votes ? q.appeal.votes[viewerId] : null} : null,
   };
 }
 
@@ -888,6 +1099,8 @@ function publicBoard(room, forTv = false, viewerId = null) {
     showdown: g.showdown ? phase5.publicState(room, forTv, viewerId) : null,
     miniResult: (g.step === 'miniResult' || g.step === 'turnEnd') ? g.miniResult : null,
     banner: g.banner, log: g.log,
+    forfeits: room.settings.pubMode ? (g.forfeits || []) : [], fact: g.step === 'turnEnd' ? g.fact || null : null, water: Boolean(g.water && g.step === 'turnEnd'),
+    mateUsed: viewerId ? Boolean(player(room, viewerId)?.mateUsed) : null,
     winnerId: g.winnerId, standings: g.standings, endReason: g.endReason || null,
   };
 }
