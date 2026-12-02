@@ -363,15 +363,22 @@ test('leisurely turns keep questions and answers visible, and only the host can 
   engine.tick(r, rolledAt + 10000, seq());
   assert.equal(r.board.step, 'risk');
   engine.choose(r, 'p0', {option: 'safe'}, rolledAt + 10000, seq());
-  assert.equal(r.board.deadline - r.board.stepStartedAt, 36000);
-  assert.throws(() => engine.hostNextTurn(r, rolledAt + 10000), {code: 'STEP'});
-  const question = Q.get(r.board.question.id);
-  engine.answer(r, 'p0', {choice: question.correct}, rolledAt + 11000);
+  // Every question is read together first: question only, no options, no answers yet.
+  assert.equal(r.board.step, 'reading');
+  assert.equal(engine.publicBoard(r, false, 'p0').question.options, null);
+  assert.throws(() => engine.answer(r, 'p0', {choice: 0}, rolledAt + 10100), {code: 'STEP'});
+  const readUntil = r.board.deadline;
+  engine.tick(r, readUntil, seq());
   assert.equal(r.board.step, 'question');
-  assert.equal(r.board.deadline, rolledAt + 19000);
+  assert.equal(r.board.deadline - r.board.stepStartedAt, 36000);
+  assert.throws(() => engine.hostNextTurn(r, readUntil), {code: 'STEP'});
+  const question = Q.get(r.board.question.id);
+  engine.answer(r, 'p0', {choice: question.correct}, readUntil + 1000);
+  assert.equal(r.board.step, 'question');
+  assert.equal(r.board.deadline, readUntil + 1000 + engine.T.ALONG_LAST);
   engine.tick(r, r.board.deadline, seq());
   assert.equal(r.board.step, 'reveal');
-  assert.equal(r.board.deadline - r.board.stepStartedAt, 8500);
+  assert.equal(r.board.deadline - r.board.stepStartedAt, engine.PACE.relaxed.reveal);
   engine.tick(r, r.board.deadline, seq());
   assert.equal(r.board.step, 'turnEnd');
   assert.equal(r.board.deadline - r.board.stepStartedAt, engine.PACE.relaxed.chat);   // Leisurely: a chat after every turn
@@ -442,6 +449,7 @@ function oneQuestion(r, right) {
   engine.choose(r, 'p0', {option: r.board.moveOptions.findIndex(o => o.target === 1)}, now);
   now += 5000; engine.tick(r, now, seq()); now += 5000; engine.tick(r, now, seq());
   engine.choose(r, 'p0', {option: 'safe'}, now, seq());
+  if (r.board.step === 'reading') { now = r.board.deadline; engine.tick(r, now, seq()); }
   const q = Q.get(r.board.question.id);
   engine.answer(r, 'p0', {choice: right ? q.correct : (q.correct + 1) % q.opts.length}, now + 500);
   if (r.board.step === 'question') engine.tick(r, r.board.deadline, seq());
@@ -513,9 +521,9 @@ test('play-along waits for the last connected phone and a missed answer stays se
   r.board.question = {kind:'turn', category:item.category, id:item.id, mode:'choice', forId:'p0', answers:{}, revealed:false};
   engine.answer(r, 'p0', {choice:(item.correct + 1) % item.opts.length}, now + 100);
   assert.equal(r.board.step, 'question');
-  assert.equal(r.board.deadline, now + 8100);
+  assert.equal(r.board.deadline, now + 100 + engine.T.ALONG_LAST);
   engine.answer(r, 'p1', {choice:item.correct}, now + 200);
-  engine.tick(r, now + 8100);
+  engine.tick(r, now + 100 + engine.T.ALONG_LAST);
   assert.equal(r.board.step, 'reveal');
   for (const viewer of [null,'p0','p1','p2']) {
     const q = engine.publicBoard(r, viewer === null, viewer).question;
@@ -590,4 +598,184 @@ test('new rooms select First Game with Friends and the host can choose six token
   assert.equal(engine.required(rooms.find(code)), 4);
   rooms.setSettings(code, 'tv', {quickGame: false});
   assert.equal(engine.required(rooms.find(code)), 6);
+});
+
+/* ---------- v0.18: reading time, kinder group rounds, Allow it?, bets, Ask a mate, Pub mode ---------- */
+const typedItem = () => Q.ALL.find(q => q.answer && q.answer.length > 3 && /^[A-Za-z ]+$/.test(q.answer));
+function liveQuestion(r, now, q) {
+  r.board.step = 'question';
+  r.board.stepStartedAt = now;
+  r.board.deadline = now + 25000;
+  r.board.question = {answers: {}, revealed: false, forId: 'p0', ...q};
+}
+
+test('every question is read together first at Sociable pace, for longer when it is longer', () => {
+  const r = room(3, {timerSpeed: 'sociable'});
+  const now = toTurn(r);
+  const short = Q.ALL.find(q => q.q.split(/\s+/).length <= 6), long = Q.ALL.find(q => q.q.split(/\s+/).length >= 25);
+  r.board.question = {kind: 'turn', category: short.category, id: short.id, mode: 'choice', forId: 'p0', answers: {}, revealed: false};
+  r.board.step = 'risk';
+  r.board.question.id = null;
+  engine.choose(r, 'p0', {option: 'safe'}, now, seq());
+  assert.equal(r.board.step, 'reading');
+  const ms = r.board.deadline - now;
+  assert.ok(ms >= engine.T.READ_MIN && ms <= engine.T.READ_MAX);
+  assert.equal(engine.publicBoard(r, true).question.options, null, 'no options while reading');
+  // The formula: 2s plus 0.3s a word, between 3 and 12 seconds.
+  const words = Q.get(r.board.question.id).q.trim().split(/\s+/).length;
+  assert.equal(ms, Math.max(3000, Math.min(12000, 2000 + 300 * words)));
+  assert.ok(short && long);
+});
+
+test('Brisk pace keeps the quick-fire start with no reading step', () => {
+  const r = room(3, {timerSpeed: 'normal'});
+  const now = toTurn(r);
+  r.board.step = 'risk';
+  r.board.question = {kind: 'turn', category: 'sport', id: null, mode: null, forId: 'p0', answers: {}, revealed: false};
+  engine.choose(r, 'p0', {option: 'safe'}, now, seq());
+  assert.equal(r.board.step, 'question');
+});
+
+test('Lightning and Free-for-All: everyone who is right scores, the fastest score more', () => {
+  for (const [kind, expected] of [['lightning', [3, 2, 1, 1, 1]], ['freeforall', [3, 1, 1, 1, 1]]]) {
+    const r = room(6);
+    const now = toTurn(r);
+    const item = Q.ALL[5];
+    r.board.question = {kind, category: item.category, id: item.id, mode: 'choice', forId: null, participants: r.players.map(p => p.id), answers: {}, revealed: false};
+    r.board.step = 'group'; r.board.deadline = now + 20000;
+    ['p0', 'p1', 'p2', 'p3', 'p4'].forEach((id, i) => engine.answer(r, id, {choice: item.correct}, now + 100 * (i + 1)));
+    engine.answer(r, 'p5', {choice: (item.correct + 1) % item.opts.length}, now + 900);
+    assert.equal(r.board.step, 'groupReveal');
+    assert.deepEqual(['p0', 'p1', 'p2', 'p3', 'p4'].map(id => r.players.find(p => p.id === id).brains), expected, kind);
+    assert.equal(r.players.find(p => p.id === 'p5').brains, 0);
+  }
+});
+
+function wrongTypedThenSteal(r) {
+  const now = toTurn(r);
+  const item = typedItem();
+  liveQuestion(r, now, {kind: 'turn', category: item.category, id: item.id, mode: 'typed'});
+  engine.answer(r, 'p0', {text: 'zzzz nonsense'}, now + 100);
+  if (r.board.step === 'question') engine.tick(r, r.board.deadline, seq());   // play-along wait
+  assert.equal(r.board.step, 'reveal');
+  engine.tick(r, r.board.deadline, seq());        // reveal -> steal
+  assert.equal(r.board.step, 'steal');
+  engine.tick(r, r.board.deadline, seq());        // nobody steals -> groupReveal
+  assert.equal(r.board.step, 'groupReveal');
+  engine.tick(r, r.board.deadline, seq());        // -> the table votes
+  assert.equal(r.board.step, 'appeal');
+  return item;
+}
+
+test('Allow it?: the table can overrule a typed answer marked wrong, after the steal', () => {
+  const r = room(4);
+  const item = wrongTypedThenSteal(r);
+  const pub = engine.publicBoard(r, false, 'p1').question;
+  assert.equal(pub.appeal.text, 'zzzz nonsense');
+  assert.equal(pub.answer, item.answer, 'the real answer is shown so people can argue');
+  assert.throws(() => engine.choose(r, 'p0', {option: 'yes'}, r.board.stepStartedAt), {code: 'TURN'});
+  const at = r.board.stepStartedAt;
+  engine.choose(r, 'p1', {option: 'yes'}, at + 100);
+  engine.choose(r, 'p2', {option: 'yes'}, at + 200);
+  engine.choose(r, 'p3', {option: 'no'}, at + 300);
+  assert.equal(r.board.step, 'appealResult');
+  assert.ok(r.players[0].tokens.includes(item.category));
+  assert.equal(r.players[0].brains, engine.BRAINS.SMART_NEW_BONUS);
+  engine.tick(r, r.board.deadline, seq());
+  assert.equal(r.board.step, 'turnEnd');
+});
+
+test('Allow it?: a tie or no votes means the marking stands', () => {
+  const r = room(3);
+  const item = wrongTypedThenSteal(r);
+  engine.choose(r, 'p1', {option: 'yes'}, r.board.stepStartedAt + 10);
+  engine.choose(r, 'p2', {option: 'no'}, r.board.stepStartedAt + 20);
+  assert.equal(r.board.step, 'appealResult');
+  assert.equal(r.board.question.appeal.outcome, 'denied');
+  assert.ok(!r.players[0].tokens.includes(item.category));
+  const quiet = room(3);
+  wrongTypedThenSteal(quiet);
+  engine.tick(quiet, quiet.board.deadline, seq());
+  assert.equal(quiet.board.question.appeal.outcome, 'denied');
+});
+
+test('Double or Nothing: everyone watching can bet; right bets win a Brain', () => {
+  const r = room(4);
+  const now = toTurn(r);
+  const item = typedItem();
+  r.players[0].brains = 5;
+  r.board.special = {type: 'double', bet: 3};
+  liveQuestion(r, now, {kind: 'double', category: item.category, id: item.id, mode: 'typed'});
+  assert.throws(() => engine.choose(r, 'p0', {action: 'bet', option: 'yes'}, now), {code: 'TURN'});
+  engine.choose(r, 'p1', {action: 'bet', option: 'yes'}, now + 10);
+  engine.choose(r, 'p2', {action: 'bet', option: 'no'}, now + 20);
+  assert.throws(() => engine.choose(r, 'p1', {action: 'bet', option: 'no'}, now + 30), {code: 'DONE'});
+  assert.equal(engine.publicBoard(r, false, 'p3').question.bets.p1, true, 'others only see that a bet was placed');
+  engine.answer(r, 'p0', {text: item.answer}, now + 100);
+  assert.equal(r.board.step, 'reveal');
+  assert.equal(r.players[0].brains, 8);
+  assert.equal(r.players[1].brains, 1);
+  assert.equal(r.players[2].brains, 0);
+});
+
+test('Ask a mate: once a game, more time, and the mate shares a right answer', () => {
+  const r = room(3);
+  const now = toTurn(r);
+  const item = Q.ALL[7];
+  liveQuestion(r, now, {kind: 'turn', category: item.category, id: item.id, mode: 'choice'});
+  const before = r.board.deadline;
+  engine.choose(r, 'p0', {action: 'mate', option: 2}, now + 10);       // seat 2 is p1
+  assert.equal(r.board.question.mate, 'p1');
+  assert.equal(r.board.deadline, before + engine.T.MATE_EXTRA);
+  assert.throws(() => engine.answer(r, 'p1', {choice: 0}, now + 20), {code: 'TURN'}, 'the mate helps out loud instead of playing along');
+  engine.answer(r, 'p0', {choice: item.correct}, now + 30);
+  if (r.board.step === 'question') engine.tick(r, r.board.deadline, seq());
+  assert.equal(r.players[1].brains, engine.BRAINS.MATE);
+  // Only once per game.
+  const item2 = Q.ALL[8];
+  liveQuestion(r, now + 60000, {kind: 'turn', category: item2.category, id: item2.id, mode: 'choice'});
+  assert.throws(() => engine.choose(r, 'p0', {action: 'mate', option: 3}, now + 60010), {code: 'DONE'});
+});
+
+test('Pub mode is off by default; when on, forfeits are capped and the winner hands out sips', () => {
+  const off = room(3);
+  const now = toTurn(off);
+  const item = Q.ALL[3];
+  liveQuestion(off, now, {kind: 'turn', category: item.category, id: item.id, mode: 'choice'});
+  engine.answer(off, 'p0', {choice: (item.correct + 1) % item.opts.length}, now + 10);
+  assert.deepEqual(engine.publicBoard(off, true).forfeits, []);
+
+  const on = room(3, {pubMode: true});
+  const t = toTurn(on);
+  liveQuestion(on, t, {kind: 'turn', category: item.category, id: item.id, mode: 'choice'});
+  engine.answer(on, 'p0', {choice: (item.correct + 1) % item.opts.length}, t + 10);
+  if (on.board.step === 'question') engine.tick(on, on.board.deadline, seq());
+  const f = engine.publicBoard(on, true).forfeits;
+  assert.ok(f.some(x => x.who === 'p0' && x.sips === 1));
+  for (const x of f) assert.ok(!/\bmust drink\b/i.test(x.text));
+  // Never more than 3 sips for one person in one turn.
+  on.board.forfeits = []; on.board.sipCount = {p0: 3};
+  on.board.step = 'question';
+  on.board.question = {kind: 'turn', category: item.category, id: item.id, mode: 'choice', forId: 'p0', answers: {}, revealed: false};
+  on.board.deadline = t + 99999;
+  engine.answer(on, 'p0', {choice: (item.correct + 1) % item.opts.length}, t + 20);
+  assert.ok(!engine.publicBoard(on, true).forfeits.some(x => x.who === 'p0'));
+});
+
+test('chat pauses come with a fun fact, written as a sentence', () => {
+  const r = room(3, {timerSpeed: 'sociable'});
+  const b = oneQuestion(r, true);
+  assert.equal(b.step, 'turnEnd');
+  const fact = engine.publicBoard(r, true).fact;
+  assert.ok(fact && !fact.includes('___'), fact);
+});
+
+test('Pub mode: an answer the table allows cancels its "wrong answer" sip', () => {
+  const r = room(3, {pubMode: true});
+  wrongTypedThenSteal(r);
+  assert.ok(r.board.forfeits.some(f => f.who === 'p0' && f.tag === 'wrong'));
+  engine.choose(r, 'p1', {option: 'yes'}, r.board.stepStartedAt + 10);
+  engine.choose(r, 'p2', {option: 'yes'}, r.board.stepStartedAt + 20);
+  assert.equal(r.board.question.appeal.outcome, 'allowed');
+  assert.ok(!r.board.forfeits.some(f => f.who === 'p0' && f.tag === 'wrong'));
 });

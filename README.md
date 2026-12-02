@@ -15,9 +15,9 @@ TV controls appear when you move the mouse: Pause (or Space bar), Skip waiting, 
 
 ### Pace
 
-Choose the pace in the lobby. **Sociable** is the default: about 25% more answer time, results held long enough to react, and a short **Time for a chat** bar after big moments (a token won or stolen, a steal, a mini-game or Showdown result, a missed Final Round). Phones show **We're ready**: when more than half the players tap it, the next turn starts; the TV's **Next turn** button does the same. **Leisurely** gives lots of time and a chat after every turn (games run much longer). **Brisk** is the original quick-fire timing with no chat pauses.
+Choose the pace in the lobby. **Sociable** is the default: every question is read together first, about 25% more answer time, results held long enough to react, and a **Time for a chat** bar after big moments (a token won or stolen, a steal, a mini-game or Showdown result, a missed Final Round). Phones show **We're ready**: when more than half the players tap it, the next turn starts; the TV's **Next turn** button does the same. **Leisurely** gives lots of time and a chat after every turn (games run much longer). **Brisk** is the original quick-fire timing with no chat pauses.
 
-Simulated game lengths (6 players): Brisk about 37 min, Sociable about 52 min, Leisurely about 74 min. `tools/check-pacing.js` fails the automatic checks if a 6-player Sociable game averages over 60 minutes.
+Simulated full-game lengths (6 players): Sociable about 70 min; Quick Game about 25 min. `tools/check-pacing.js` fails the automatic checks if a 6-player Sociable full game averages over 78 minutes.
 
 ## Run it on your own computer (Windows)
 
@@ -103,5 +103,20 @@ v0.15.0: Question review page (https://claude.ai/artifact/MKMT289a4jmaGWgAUUtK7k
 v0.16.0: A 30-second feedback card on every phone after each game (fun rating, best bits, what dragged, optional note). Each response is written to the server log as a `[feedback]` line with the game's length, player count and settings, and totted up at /api/stats.
 
 v0.17.0: Three paces (Sociable default, Leisurely, Brisk). Chat pauses only after big moments at Sociable pace, shown as a bar so the board stays visible; any phone can vote "We're ready". Buzzer Battle capped at 2 minutes. Automatic game-length check.
+
+v0.18.0: Family-and-friends pass, built from a play-test review.
+- **Reading time.** At Sociable and Leisurely pace every question is first shown alone ("Read it together") for 2 s + 0.3 s a word (3–12 s), and Alec reads it out with the browser's own voice (offline; British voice when there is one). Then the options and the clock appear. Brisk is unchanged.
+- **Fairer timings.** Everyone else now gets 12 s (was 8 s) to play along after the active player answers. Lightning and Free-for-All pay everyone who is right, with more for the fastest, so slower readers still score. Answers stay on screen longer, and big moments get a 15 s chat (ordinary turns 5 s).
+- **TV fixes.** The countdown moves above the question card instead of hiding behind it. The board sits inside the TV-safe area (no more GO cut off at the edge). Pieces are 92 px with a ring in the character's colour and a name tag on whoever's turn it is; a crowded space fans every piece out instead of hiding them behind a number. Direction labels are bigger, Alec no longer covers the answers, and the turn panel is solid.
+- **Heads up** (on by default): phones show four big A–D buttons and "Look at the TV", so everyone looks up together. Anyone can tap "Show the words on my phone".
+- **Allow it?** A typed Go Smart answer marked wrong goes to a table vote after the Bonus Steal; a majority 👍 gives the token after all.
+- **Heckles:** 😂 🙄 😱 👏 👎 (and 🍺 in Pub mode) on every phone float up the TV.
+- **Who picked what:** every reveal shows faces on the options (including the player whose question was stolen), plus call-outs like "Only Nan knew it!" and "Everyone fell for B!". The answering player's big win or lose face appears on the card.
+- **Did you know?** A fun fact in each chat pause.
+- **Will they get it?** On Double or Nothing everyone else bets 👍/👎; right bets win a Brain.
+- **Ask a mate:** once per game, the player answering can pick someone to confer with out loud (+10 s); if right, the mate gets a Brain.
+- **Party mini-games first:** drawing, caption and guess-together games come up twice as often as reflex games.
+- **Pub mode (18+, off by default)** and a **Pub night** preset (30-minute Quick Game). "Sip or Skip" forfeits: wrong answer 1 sip; the stealer hands out 2; "Nobody got it" everyone 1; losing Double or Nothing or a Showdown 2; a missed Final Round earns one of Alec's forfeits; the winner hands out a sip to everyone. Never more than 3 sips each per turn, any drink counts, skipping is always fine, and Alec calls a water break every 20 minutes.
+- Game length: a 6-player full game at Sociable pace now averages about 70 minutes in simulation (was about 56); Quick Game stays at about 25. `tools/check-pacing.js` now allows up to 78.
 
 Next: playtest, your review of the new packs.

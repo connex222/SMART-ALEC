@@ -151,14 +151,76 @@
     if (sub) box.appendChild(el('p', 'sub', sub));
     return [box];
   }
+  /* Heads up: with the lobby's Heads up setting on, phones show only big A-D buttons and
+     everyone looks at the TV together. Anyone can still choose to see the words on their
+     own phone (handy for small print or a dodgy view of the TV); that choice is remembered. */
+  const ownText = () => SA.store.get('sa-own-text') === true;
+  const headsUp = () => state?.settings?.headsUp !== false && !ownText();
+  function textToggle() {
+    if (state?.settings?.headsUp === false) return [];
+    const t = el('button', 'link text-toggle', ownText() ? 'Hide the words (look at the TV)' : 'Show the words on my phone');
+    t.type = 'button';
+    t.addEventListener('click', () => { SA.store.set('sa-own-text', !ownText()); panelKey = ''; renderGame(); });
+    return [t];
+  }
+  function questionText(text) {
+    return headsUp() ? el('p', 'look-up', '📺 Look at the TV') : el('p', 'qtext', text);
+  }
   function answerButtons(options, onPick, chosen = null) {
+    if (headsUp()) {
+      const grid = el('div', 'abcd');
+      options.forEach((o, i) => {
+        const b = el('button', 'abcd-btn' + (chosen === i ? ' chosen' : ''), LETTERS[i]);
+        b.type = 'button';
+        b.setAttribute('aria-label', `${LETTERS[i]}: ${o}`);
+        b.addEventListener('click', () => { SAKeyboard.dismiss($('panel')); onPick(i); });
+        grid.appendChild(b);
+      });
+      return [grid, ...textToggle()];
+    }
     return options.map((o, i) => {
       const b = el('button', 'answer' + (chosen === i ? ' chosen' : ''));
       b.type = 'button';
       b.append(el('span', 'letter', LETTERS[i]), el('span', null, o));
       b.addEventListener('click', () => { SAKeyboard.dismiss($('panel')); onPick(i); });
       return b;
-    });
+    }).concat(textToggle());
+  }
+  /** Ask a mate: once per game, during your own question. */
+  function mateButtons(q) {
+    const b = state.board;
+    if (b.mateUsed || q.mate || !['turn', 'jackpot', 'double'].includes(q.kind)) return [];
+    const others = state.players.filter(x => x.id !== state.you).sort((x, y) => x.seat - y.seat);
+    const box = el('details', 'mate');
+    box.appendChild(el('summary', null, '🤝 Ask a mate (once per game)'));
+    const row = el('div', 'mate-row');
+    for (const o of others) {
+      const btn = el('button', 'mate-btn');
+      btn.type = 'button';
+      btn.append(SA.avatarEl(av(o.avatarId), 'think', 40), el('span', null, o.name));
+      btn.addEventListener('click', () => act('game:choose', {action: 'mate', option: o.seat}));
+      row.appendChild(btn);
+    }
+    box.append(row, el('p', 'sub', 'Confer out loud. If you get it right, they get a Brain too.'));
+    return [box];
+  }
+  /** "Will they get it?" on Double or Nothing. */
+  function betButtons(q) {
+    if (q.bets?.[state.you] !== undefined) return [el('p', 'locked', q.bets[state.you] === false ? 'You said 👎 No' : 'You said 👍 Yes')];
+    const row = el('div', 'yesno');
+    const yes = el('button', 'btn btn-gold', '👍 Yes'), no = el('button', 'btn btn-ghost', '👎 No');
+    yes.addEventListener('click', () => act('game:choose', {action: 'bet', option: 'yes'}));
+    no.addEventListener('click', () => act('game:choose', {action: 'bet', option: 'no'}));
+    row.append(yes, no);
+    return [el('h2', null, `Will ${nameOf(q.forId)} get it?`), el('p', 'sub', 'Right bet: +1 Brain.'), row];
+  }
+  /** My forfeits this turn (Pub mode only). */
+  function myForfeits() {
+    const list = (state.board.forfeits || []).filter(f => !f.who || f.who === state.you);
+    if (!state.settings.pubMode || !list.length) return [];
+    const box = el('div', 'forfeit-box');
+    box.append(el('b', null, '🍺 Sip or Skip'), ...list.map(f => el('span', null, f.text)), el('small', null, 'Any drink counts. Skipping is always fine.'));
+    return [box];
   }
 
   function buildPanel() {
@@ -212,15 +274,25 @@
         box.append(safe, smart);
         return [el('h2', null, catMeta(q.category)?.name || ''), box];
       }
-      case 'reading': return watch('Read together', q.text);
+      case 'reading': {
+        const out = [el('h2', null, 'Read it together'), headsUp() ? el('p', 'look-up', '📺 Alec is reading it out on the TV') : el('p', 'qtext', q.text)];
+        if (q.forId === p.id) out.push(el('p', 'sub', 'The options and the clock appear in a moment.'), ...mateButtons(q));
+        else if (q.mate === p.id) out.push(el('p', 'locked', `🤝 ${active} is asking you!`));
+        else if (q.kind === 'double') out.push(...betButtons(q));
+        if (q.forId !== p.id) out.push(...textToggle());
+        return out;
+      }
       case 'question': {
         if (q.forId !== p.id) {
+          if (q.mate === p.id) return [el('h2', null, `🤝 ${active} is asking you!`), el('p', 'sub', 'Talk it through out loud. If they get it right, you get a Brain too.'), questionText(q.text)];
+          if (q.kind === 'double') return [...betButtons(q), questionText(q.text)];
           if (!['turn', 'jackpot'].includes(q.kind) || !q.options) return watch(`${active} is answering`, 'Watch the TV.');
           if (q.myAlong !== null && q.myAlong !== undefined) return [el('p', 'locked', `Locked in: ${LETTERS[q.myAlong]}`), el('p', 'sub', `If ${active} gets it wrong, the fastest right answer steals 2 Brains.`)];
-          return [el('h2', null, 'Play along!'), el('p', 'sub', `Lock in now. If ${active} gets it wrong, the fastest right answer steals 2 Brains.`), el('p', 'qtext', q.text), ...answerButtons(q.options, i => act('game:answer', {choice: i}))];
+          return [el('h2', null, 'Play along!'), el('p', 'sub', `Lock in now. If ${active} gets it wrong, the fastest right answer steals 2 Brains.`), questionText(q.text), ...answerButtons(q.options, i => act('game:answer', {choice: i}))];
         }
         if (q.answers?.[p.id]) return [el('p', 'locked', 'Locked in!')];
-        const out = [el('p', 'qtext', q.text)];
+        const out = [questionText(q.text), ...mateButtons(q)];
+        if (q.mate) out.push(el('p', 'sub', `🤝 Asking ${nameOf(q.mate)}: confer out loud!`));
         if (q.mode === 'typed') {
           const form = el('form', 'typed-form');
           const input = el('input');
@@ -240,9 +312,21 @@
         if (!inIt) return watch(b.step === 'steal' ? 'Up for grabs! (not for you this time)' : `${nameOf(q.participants?.[0])} v ${nameOf(q.participants?.[1])}`, 'Watch the TV.');
         if (q.answers?.[p.id]) return [el('p', 'locked', 'Locked in!')];
         const title = b.step === 'steal' ? 'Steal it! Fastest wins.' : ({lightning: 'Lightning Round!', freeforall: 'Free-for-All!', showdown: 'Showdown!'}[q.kind] || 'Answer!');
-        return [el('h2', null, title), el('p', 'qtext', q.text), ...answerButtons(q.options || [], i => act('game:answer', {choice: i}))];
+        return [el('h2', null, title), questionText(q.text), ...answerButtons(q.options || [], i => act('game:answer', {choice: i}))];
       }
-      case 'reveal': case 'groupReveal': return watch(q?.resultText || b.banner?.text || '', q?.answer ? `Answer: ${q.answer}` : '');
+      case 'reveal': case 'groupReveal': return [...watch(q?.resultText || b.banner?.text || '', q?.answer ? `Answer: ${q.answer}` : ''), ...myForfeits()];
+      case 'appeal': {
+        const a = q.appeal;
+        if (a.forId === p.id) return watch('The table is deciding…', `You said “${a.text}”. Make your case!`);
+        if (a.mine !== null && a.mine !== undefined) return [el('p', 'locked', a.mine ? 'You said 👍 Allow it' : 'You said 👎 No'), el('p', 'sub', `${a.voted} of ${a.voters} voted.`)];
+        const row = el('div', 'yesno');
+        const yes = el('button', 'btn btn-gold btn-big', '👍 Allow it'), no = el('button', 'btn btn-ghost btn-big', '👎 No');
+        yes.addEventListener('click', () => act('game:choose', {option: 'yes'}));
+        no.addEventListener('click', () => act('game:choose', {option: 'no'}));
+        row.append(yes, no);
+        return [el('h2', null, 'Allow it?'), el('p', 'sub', `${nameOf(a.forId)} said “${a.text}”. The answer was “${q.answer}”. Close enough?`), row];
+      }
+      case 'appealResult': return [...watch(q?.resultText || b.banner?.text || ''), ...myForfeits()];
       case 'special': {
         const sp = b.special;
         if (!mine || !sp?.options) return watch(b.banner?.text || `${active} is choosing`);
@@ -283,12 +367,13 @@
         if (!f.current) return [el('p', 'locked', '…')];
         return [el('h2', null, `Question ${f.index + 1} of ${f.total}`), el('p', 'qtext', f.current.text), ...answerButtons(f.current.options, i => act('game:answer', {choice: i}))];
       }
-      case 'finalResult': return watch(b.banner?.text || '');
-      case 'miniResult': { const n = b.miniResult?.awards?.[p.id]; return watch(b.miniResult?.text || '', n ? `You ${n > 0 ? 'win' : 'lose'} ${Math.abs(n)} Brains` : ''); }
+      case 'finalResult': return [...watch(b.banner?.text || ''), ...myForfeits()];
+      case 'miniResult': { const n = b.miniResult?.awards?.[p.id]; return [...watch(b.miniResult?.text || '', n ? `You ${n > 0 ? 'win' : 'lose'} ${Math.abs(n)} Brains` : ''), ...myForfeits()]; }
       case 'turnEnd': {
-        if (!b.chat) return watch(b.banner?.text || 'Next turn…');
-        if (b.chat.mine) return watch(b.banner?.text || 'Chat time', `You're ready. Waiting for the others (${b.chat.ready} of ${b.chat.needed}).`);
-        return [el('h2', null, b.banner?.text || 'Chat time'), el('p', 'sub', 'Have a laugh about that one. Tap when you want to carry on.'),
+        const extra = [...(b.water ? [el('p', 'fact', '💧 Water break! Grab a glass.')] : b.fact ? [el('p', 'fact', `Did you know? ${b.fact}`)] : []), ...myForfeits()];
+        if (!b.chat) return [...watch(b.banner?.text || 'Next turn…'), ...extra];
+        if (b.chat.mine) return [...watch(b.banner?.text || 'Chat time', `You're ready. Waiting for the others (${b.chat.ready} of ${b.chat.needed}).`), ...extra];
+        return [el('h2', null, b.banner?.text || 'Chat time'), el('p', 'sub', 'Have a laugh about that one. Tap when you want to carry on.'), ...extra,
           (() => { const r = el('button', 'btn btn-gold btn-big', "We're ready"); r.addEventListener('click', () => { r.disabled = true; act('game:ready'); }); return r; })()];
       }
       default: return watch('Watch the TV.');
@@ -298,7 +383,8 @@
   function panelSignature() {
     const b = state.board, p = me();
     const q = b.question;
-    return [b.step, b.version, b.activeId, q?.id, q?.answers?.[p.id] ? 'A' : '', q?.myAlong ?? '', b.final?.index, b.final?.predictions?.[p.id], b.canFinal, p.tokens.length].join('|');
+    return [b.step, b.version, b.activeId, q?.id, q?.answers?.[p.id] ? 'A' : '', q?.myAlong ?? '', b.final?.index, b.final?.predictions?.[p.id], b.canFinal, p.tokens.length,
+      q?.mate || '', q?.bets?.[p.id] ?? '', q?.appeal?.mine ?? '', q?.appeal?.voted ?? '', (b.forfeits || []).length, state.settings.headsUp, ownText()].join('|');
   }
 
   /* ---------- NOGGIN's phone text is written in capitals; show it in normal sentence case ---------- */
@@ -349,6 +435,18 @@
     soften($('panel'));
   }
 
+  /* Heckles: tap an emoji and it floats up the TV. */
+  ['😂', '🙄', '😱', '👏', '🍺', '👎'].forEach((emoji, i) => {
+    const b = el('button', 'heckle-btn', emoji);
+    b.type = 'button';
+    b.setAttribute('aria-label', 'Heckle ' + emoji);
+    b.addEventListener('click', async () => {
+      SA.vibrate(10);
+      b.disabled = true; setTimeout(() => { b.disabled = false; }, 1200);
+      try { await SA.request(socket, 'game:heckle', {i}); } catch (_) { /* too fast: ignore */ }
+    });
+    $('heckle-bar').appendChild(b);
+  });
   $('hold-game').addEventListener('click', () => send(state.board.paused ? 'game:resume' : 'game:pause'));
   $('host-continue').addEventListener('click', () => send(state.board.awaitingStart ? 'game:start-activity' : 'game:next-turn'));
   function renderGame() {
@@ -361,6 +459,8 @@
     $('host-continue').textContent = board.awaitingStart ? 'Start activity' : 'Next turn';
     $('panel').inert = board.paused;
     $('game-banner').textContent = board.paused ? 'Game on hold.' : board.awaitingStart ? 'Read the rules together. The host starts the activity.' : '';
+    // The 🍺 heckle only in Pub mode.
+    $('heckle-bar').querySelectorAll('.heckle-btn')[4].hidden = !state.settings.pubMode;
     if (['minigame', 'showdown'].includes(state.board.step)) { renderNoggin(); return; }
     const sig = panelSignature();
     // Keep the typing box intact while the same question is open.
@@ -382,7 +482,7 @@
     const b = state?.board, t = $('phone-timer');
     const m = b?.minigame, duel = b?.showdown;
     const deadline = m ? (m.phase === 'intro' ? m.introUntil : m.deadline) : duel ? duel.deadline : b?.deadline;
-    if (!b || state.phase !== 'board' || !deadline || b.paused || b.awaitingStart || ['reading', 'moving', 'landed', 'turnEnd', 'reveal', 'groupReveal', 'finalResult', 'intro', 'miniResult'].includes(b.step)) { t.hidden = true; return; }
+    if (!b || state.phase !== 'board' || !deadline || b.paused || b.awaitingStart || ['reading', 'moving', 'landed', 'turnEnd', 'reveal', 'groupReveal', 'appealResult', 'finalResult', 'intro', 'miniResult'].includes(b.step)) { t.hidden = true; return; }
     if (clockFor !== deadline) { clockFor = deadline; clockStart = Math.min(SA.now(), deadline); }
     const total = (m || duel) ? deadline - clockStart : deadline - b.stepStartedAt, left = Math.max(0, deadline - SA.now());
     t.hidden = false;
@@ -404,7 +504,7 @@
 
   /* ---------- 30-second feedback card after each game (for playtesting) ---------- */
   const FUN = [['1', '😐'], ['2', '🙂'], ['3', '😀'], ['4', '😄'], ['5', '🤩']];
-  const BEST = ['Bonus Steal', 'Play along', 'Mini-games', 'Showdowns', 'Special spaces', 'Final Round', 'Alec', 'The questions'];
+  const BEST = ['Bonus Steal', 'Play along', 'Mini-games', 'Showdowns', 'Special spaces', 'Final Round', 'Alec', 'The questions', 'Allow it? votes', 'Heckles', 'Pub mode'];
   const DRAG = ['Too long', 'Waiting for my turn', 'Rules confusing', 'Questions too hard', 'Questions too easy', 'Mini-games', 'Phone fiddly', 'Sound or music'];
   let feedbackFor = null;   // the game (by start time) the card was built for
   function renderFeedback() {

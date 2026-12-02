@@ -179,6 +179,19 @@ function attachGateway(io, {rooms = new GameRooms(), limiter = new AttemptLimite
       const safe={action:typeof action==='string'?action.slice(0,16):undefined,option:typeof option==='string'?option.slice(0,16):(Number.isInteger(option)?option:undefined)};
       const state=rooms.chooseGame(code,socket.id,safe);broadcast(code);return {state};
     }));
+    // Heckles: 😂 🙄 😱 👏 🍺 👎 float up the TV. At most one every 1.2 seconds per phone.
+    const HECKLES = ['😂', '🙄', '😱', '👏', '🍺', '👎'];
+    let lastHeckle = 0;
+    socket.on('game:heckle', wrap(async ({i}) => {
+      const code = getBound(socket, 'player');
+      if (!Number.isInteger(i) || i < 0 || i >= HECKLES.length) throw new LobbyError('INPUT', 'Pick a reaction.');
+      const now = Date.now();
+      if (now - lastHeckle < 1200) throw new LobbyError('SLOW', 'Easy, tiger!');
+      lastHeckle = now;
+      const who = rooms.heckle(code, socket.id);
+      for (const socketId of roomSockets.get(code) || []) if (bindings.get(socketId)?.role === 'host') io.to(socketId).emit('game:heckle', {...who, emoji: HECKLES[i]});
+      return {};
+    }));
     socket.on('game:cheer', wrap(async ({targetId}) => {const code=getBound(socket,'player');const state=rooms.cheerGame(code,socket.id,typeof targetId==='string'?targetId:'');broadcast(code);return {state};}));
     socket.on('game:bid-review', wrap(async ({accept}) => {const code=getBound(socket);const state=rooms.adjudicateBid(code,socket.id,accept);broadcast(code);return {state};}));
     socket.on('game:input', wrap(async ({value,roundKey}) => {
@@ -252,7 +265,7 @@ function attachGateway(io, {rooms = new GameRooms(), limiter = new AttemptLimite
         const g = room.board || {};
         g.feedbackFrom = g.feedbackFrom || [];
         if (g.feedbackFrom.includes(player.id)) throw new Error('already sent');
-        const BEST = ['Bonus Steal', 'Play along', 'Mini-games', 'Showdowns', 'Special spaces', 'Final Round', 'Alec', 'The questions'];
+        const BEST = ['Bonus Steal', 'Play along', 'Mini-games', 'Showdowns', 'Special spaces', 'Final Round', 'Alec', 'The questions', 'Allow it? votes', 'Heckles', 'Pub mode'];
         const DRAG = ['Too long', 'Waiting for my turn', 'Rules confusing', 'Questions too hard', 'Questions too easy', 'Mini-games', 'Phone fiddly', 'Sound or music'];
         const pickFrom = (list, allowed) => (Array.isArray(list) ? [...new Set(list.filter(x => allowed.includes(x)))].slice(0, 6) : []);
         const fun = Number.isInteger(payload.fun) && payload.fun >= 1 && payload.fun <= 5 ? payload.fun : null;

@@ -182,3 +182,33 @@ body.phone.sa-answer-keyboard .typed-form button {min-height:52px;padding:8px 12
 
 .offline { z-index: 100; }
 .offline button { margin-left: .5rem; }
+
+/* ---------- v0.18 ---------- */
+/* Heads up: four big A-D buttons in a 2x2 grid, easy to hit without looking down for long. */
+.abcd { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.abcd-btn { min-height: 120px; border: var(--outline); border-radius: 24px; background: var(--gold); color: var(--ink); font-family: var(--display); font-size: 64px; box-shadow: 0 7px 0 var(--ink); }
+.abcd-btn:active { transform: translateY(5px); box-shadow: 0 2px 0 var(--ink); }
+.abcd-btn.chosen { background: var(--good); }
+.look-up { text-align: center; font-family: var(--display); font-size: 26px; margin: 0; padding: 12px; border: 3px dashed var(--navy-3); border-radius: 16px; }
+.text-toggle { align-self: center; }
+/* Ask a mate */
+.mate { background: var(--navy-2); border: var(--outline); border-radius: 18px; padding: 4px 14px 12px; }
+.mate summary { font-family: var(--display); font-size: 22px; padding: 12px 0; cursor: pointer; min-height: 44px; }
+.mate-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.mate-btn { display: flex; align-items: center; gap: 8px; min-height: 60px; background: var(--navy-3); color: var(--cream); border: var(--outline); border-radius: 14px; padding: 6px 10px; font-family: var(--display); font-size: 19px; text-align: left; }
+.mate .sub { margin-top: 10px; }
+/* Yes / no votes and bets */
+.yesno { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.yesno .btn { min-height: 110px; font-size: 30px; }
+/* Fun fact, water break and forfeits */
+.fact { background: var(--cream); color: var(--ink); border: var(--outline); border-radius: 16px; padding: 12px 14px; font-size: 19px; line-height: 1.3; margin: 0; }
+.forfeit-box { display: flex; flex-direction: column; gap: 4px; background: #fff3b0; color: var(--ink); border: var(--outline); border-radius: 16px; padding: 12px 14px; font-size: 20px; }
+.forfeit-box b { font-family: var(--display); font-size: 22px; color: #B5560B; }
+.forfeit-box small { font-size: 15px; opacity: .75; }
+/* Heckle bar along the bottom of the game screen */
+.heckle-bar { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; margin-top: 6px; }
+.heckle-bar:has(.heckle-btn[hidden]) { grid-template-columns: repeat(5, 1fr); }
+.heckle-btn { min-height: 52px; font-size: 28px; background: var(--navy-2); border: 3px solid var(--navy-3); border-radius: 14px; }
+.heckle-btn:active { transform: scale(.92); }
+.heckle-btn:disabled { opacity: .4; }
+.heckle-btn[hidden] { display: none; }

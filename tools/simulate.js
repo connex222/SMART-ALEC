@@ -52,6 +52,10 @@ function botAct(room, now, rng) {
       }
       return true;
     }
+    case 'appeal':
+      // People vote on an "Allow it?" within a few seconds.
+      for (const p of room.players) if (g.step === 'appeal' && p.id !== g.question.appeal.forId && Math.random() < 0.5) tryIt(() => engine.choose(room, p.id, {option: Math.random() < 0.3 ? 'yes' : 'no'}, now, rng));
+      return true;
     case 'predict':
       for (const p of room.players) if (p.id !== g.final.playerId && g.step === 'predict') tryIt(() => engine.choose(room, p.id, {option: rng(g.final.ids.length + 1)}, now, rng));
       return true;
@@ -64,7 +68,8 @@ function botAct(room, now, rng) {
   }
 }
 
-function playOne(n, settings) {
+/** Plays one game. Pass `timing` (an object) to have the minutes spent in each step added to it. */
+function playOne(n, settings, timing = null) {
   const room = makeRoom(n, settings);
   const rng = crypto.randomInt;
   let now = 1_000_000;
@@ -76,7 +81,9 @@ function playOne(n, settings) {
     room.board.canFinal = pub.canFinal;
     if (Math.random() < 0.85) botAct(room, now, rng);
     actions++;
-    now += 400 + rng(1500);
+    const step = room.board.step, dt = 400 + rng(1500);
+    now += dt;
+    if (timing) timing[step] = (timing[step] || 0) + dt / 60000;
     engine.tick(room, now, rng);
   }
   if (room.phase !== 'over') throw new Error('Game did not finish');

@@ -60,10 +60,13 @@
         <button class="toggle" id="set-time" data-value="0"><b>Time limit</b><span id="set-time-label">None</span></button>
         <button class="toggle on" id="set-relaxed"><b>Pace</b><span id="set-pace-label">Sociable</span></button>
         <button class="toggle" id="set-preview" aria-pressed="true"><b>Unreviewed questions</b><span>New packs awaiting your check</span></button>
-        <button class="toggle" id="set-voice" aria-pressed="true"><b>Alec's voice</b><span>Narration on the TV</span></button>
+        <button class="toggle" id="set-voice" aria-pressed="true"><b>Alec's voice</b><span>Narration, and he reads every question</span></button>
+        <button class="toggle on" id="set-headsup" aria-pressed="true"><b>Heads up</b><span id="set-headsup-label">Phones show A–D only: look at the TV</span></button>
+        <button class="toggle" id="set-pub" aria-pressed="false"><b>Pub mode (18+)</b><span id="set-pub-label">Off: no drinking forfeits</span></button>
       </div>
       <div class="lobby-start">
         <button class="btn btn-ghost" id="first-game" aria-pressed="false">First game with friends</button>
+        <button class="btn btn-ghost" id="pub-night" aria-pressed="false">🍺 Pub night (30 min)</button>
         <button class="btn btn-gold btn-xl" id="btn-start" disabled>Start the show</button>
         <button class="btn btn-ghost" id="btn-howto-lobby">How to play</button>
         <p class="lobby-hint" id="lobby-hint">Waiting for at least 2 players to press READY.</p>
@@ -84,7 +87,7 @@
     <!-- question / special / final overlays -->
     <!-- Chat pause after a big moment: a slim bar, so the board and scores stay visible -->
     <div id="chatbar" class="chatbar" hidden>
-      <div class="chatbar-text"><b>Time for a chat</b><span id="chat-text"></span><small id="chat-ready"></small></div>
+      <div class="chatbar-text"><b>Time for a chat</b><span id="chat-text"></span><em id="chat-fact" class="chat-fact" hidden></em><small id="chat-ready"></small></div>
       <button id="chat-next" class="btn btn-gold" type="button">Next turn</button>
     </div>
     <div id="overlay" class="overlay" hidden>
@@ -108,6 +111,8 @@
       </svg>
       <img class="host-art" id="host-art" alt="">
     </div>
+    <div id="forfeits" class="forfeits" hidden></div>
+    <div id="heckles" class="heckles" aria-hidden="true"></div>
     <div id="paused" class="paused" hidden>
       <div class="paused-box"><h2>Paused</h2><p id="paused-text">Press resume when everyone's ready.</p></div>
     </div>
