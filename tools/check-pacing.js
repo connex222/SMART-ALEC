@@ -11,8 +11,8 @@ const {playOne} = require('./simulate');
 const CHECKS = [
   // v0.18: every question is now read together first and big moments get a proper chat, so a full
   // 6-player Sociable game averages about 70 minutes (it was about 56). Quick Game stays under 30.
-  {label: '6 players, full game', players: 6, settings: {quickGame: false, level: 'mixed'}, games: 12, maxAverage: 78},
-  {label: '4 players, Quick Game', players: 4, settings: {quickGame: true}, games: 12, maxAverage: 30},
+  {label: '6 players, full game', players: 6, settings: {quickGame: false, level: 'mixed'}, games: 80, maxAverage: 78},
+  {label: '4 players, Quick Game', players: 4, settings: {quickGame: true}, games: 80, maxAverage: 30},
 ];
 
 let failed = false;
