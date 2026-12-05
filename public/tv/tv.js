@@ -107,7 +107,9 @@
   }
   const setting = patch => send('room:settings', {patch});
   $('set-quick').addEventListener('click', () => setting({quickGame: !state.settings.quickGame}));
-  $('first-game').addEventListener('click', () => setting({quickGame: true, timerSpeed: 'sociable', guidedIntros: true, level: 'family'}));
+  $('first-game').addEventListener('click', () => setting({quickGame: true, timerSpeed: 'sociable', guidedIntros: true, level: 'family', previewQuestions: false}));
+  // Thirty simulated Family Quick Games per panel size, at Sociable pace.
+  const QUICK_MINUTES = [0, 0, 14, 17, 23, 28, 33, 39, 41];
   const PACE_ORDER = ['sociable', 'relaxed', 'normal'];
   const PACE_TEXT = {sociable: 'Sociable: time to react after big moments (recommended)', relaxed: 'Leisurely: lots of time, a chat after every turn (longer games)', normal: 'Brisk: quick-fire, no chat pauses'};
   $('set-relaxed').addEventListener('click', () => setting({timerSpeed: PACE_ORDER[(PACE_ORDER.indexOf(state.settings.timerSpeed || 'sociable') + 1) % PACE_ORDER.length]}));
@@ -153,6 +155,11 @@
     $('first-game').setAttribute('aria-pressed', String(Boolean(firstGame)));
     $('first-game').textContent = firstGame ? 'First game with friends ✓' : 'First game with friends';
     $('set-quick').setAttribute('aria-pressed', String(s.quickGame));
+    const count = state.players.length;
+    const estimate = (s.timerSpeed || 'sociable') === 'sociable' && QUICK_MINUTES[count];
+    $('set-quick-label').textContent = estimate
+      ? `4 tokens · about ${estimate} min for ${count} (Family simulation)`
+      : '4 tokens · timing depends on the panel and pace';
     $('set-headsup').setAttribute('aria-pressed', String(s.headsUp !== false));
     $('set-headsup').classList.toggle('on', s.headsUp !== false);
     $('set-headsup-label').textContent = s.headsUp !== false ? 'Phones show A–D only: look at the TV' : 'Off: questions on phones too';
@@ -166,7 +173,7 @@
     $('set-relaxed').classList.toggle('on', s.timerSpeed !== 'normal');
     $('set-preview').setAttribute('aria-pressed', String(s.previewQuestions));
     $('set-time').classList.toggle('on', s.timeLimit > 0);
-    $('set-time-label').textContent = s.timeLimit ? `${s.timeLimit} minutes` : 'None';
+    $('set-time-label').textContent = s.timeLimit ? `${s.timeLimit} min · finish the current turn` : 'None';
     $('set-level-label').textContent = LEVEL_TEXT[s.level || 'mixed'];
     $('lobby-code').textContent = state.code;
     $('lobby-count').textContent = `${state.players.length} of 8`;

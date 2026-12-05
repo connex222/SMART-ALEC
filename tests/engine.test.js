@@ -595,6 +595,7 @@ test('new rooms select First Game with Friends and the host can choose six token
   assert.equal(state.settings.level, 'family');
   assert.equal(state.settings.guidedIntros, true);
   assert.equal(state.settings.timerSpeed, 'sociable');
+  assert.equal(state.settings.previewQuestions, false);
   assert.equal(engine.required(rooms.find(code)), 4);
   rooms.setSettings(code, 'tv', {quickGame: false});
   assert.equal(engine.required(rooms.find(code)), 6);
@@ -778,4 +779,26 @@ test('Pub mode: an answer the table allows cancels its "wrong answer" sip', () =
   engine.choose(r, 'p2', {option: 'yes'}, r.board.stepStartedAt + 20);
   assert.equal(r.board.question.appeal.outcome, 'allowed');
   assert.ok(!r.board.forfeits.some(f => f.who === 'p0' && f.tag === 'wrong'));
+});
+
+test('a 30-minute game lets the table finish reading and chatting before the result', () => {
+  const r = room(3, {timerSpeed: 'sociable', timeLimit: 30});
+  const now = toTurn(r);
+  const question = Q.ALL.find(q => q.opts?.length >= 2);
+  const limit = r.board.timeLimitAt;
+  r.board.step = 'reading';
+  r.board.stepStartedAt = limit - 200;
+  r.board.deadline = limit + 2000;
+  r.board.question = {id: question.id, kind: 'turn', forId: 'p0', answers: {}, along: {}, mode: 'choice'};
+  engine.tick(r, limit, seq());
+  assert.equal(r.phase, 'board');
+  assert.equal(r.board.step, 'reading');
+  r.board.step = 'turnEnd';
+  r.board.chat = {ready: []};
+  engine.tick(r, limit + 1000, seq());
+  assert.equal(r.phase, 'board');
+  engine.tick(r, limit + 2000, seq());
+  assert.equal(r.phase, 'over');
+  assert.equal(r.board.endReason, 'time');
+  assert(now < limit);
 });

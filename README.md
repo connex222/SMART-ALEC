@@ -17,7 +17,7 @@ TV controls appear when you move the mouse: Pause (or Space bar), Skip waiting, 
 
 Choose the pace in the lobby. **Sociable** is the default: every question is read together first, about 25% more answer time, results held long enough to react, and a **Time for a chat** bar after big moments (a token won or stolen, a steal, a mini-game or Showdown result, a missed Final Round). Phones show **We're ready**: when more than half the players tap it, the next turn starts; the TV's **Next turn** button does the same. **Leisurely** gives lots of time and a chat after every turn (games run much longer). **Brisk** is the original quick-fire timing with no chat pauses.
 
-Simulated full-game lengths (6 players): Sociable about 70 min; Quick Game about 25 min. `tools/check-pacing.js` fails the automatic checks if a 6-player Sociable full game averages over 78 minutes.
+Sociable Quick Game averaged 23 minutes with four and 41 with eight in 30 Family simulations per headcount. These are bot timings. With the time limit on, play finishes at the end of the current turn so the reading and chat still fit. `tools/check-pacing.js` fails the automatic checks if a 6-player Sociable full game averages over 78 minutes.
 
 ## Run it on your own computer (Windows)
 
@@ -46,7 +46,7 @@ Set `REDIS_URL` on Render to a Key Value instance's internal URL and games survi
 ## Questions
 
 - `data/questions.json` is built from the three banks in `source-banks/`. Rebuild with `npm run questions`.
-- Questions from the 2020–2026 editorial preview and any new `source-banks/smart-alec-*.json` pack are tagged `preview` until you sign them off. The lobby button **Unreviewed questions** switches them off.
+- Questions from the 2020–2026 editorial preview and any new `source-banks/smart-alec-*.json` pack are tagged `preview` until you sign them off. New rooms and First Game with Friends exclude these packs. Use **Unreviewed questions** to opt into editorial preview.
 - `npm run questions` also writes `data/weak-options.csv`: questions whose wrong options look nothing like the right answer, worst first. `node tools/score-options.js` refreshes it.
 - To remove a question entirely, add its id to the `_exclude` list in `data/option-overrides.json`.
 - `data/options-review.csv` lists every question with its A–D options. To fix weak wrong options, add the question's id to `data/option-overrides.json`, e.g. `{"QD228-Q01": ["Corfu", "Crete", "Kos"]}`, then rebuild.
