@@ -84,7 +84,8 @@ function summary(all = []) {
   return {
     questionsAsked: seq, answersRecorded: answers, questionsWithEnoughAnswers: learned, levelChangedByPlay: moved,
     minimumAnswersBeforeLearning: MIN_ATTEMPTS, hardest: show(rated.slice(0, 10)), easiest: show(rated.slice(-10).reverse()),
-    feedback: feedbackSummary(),
+    // Free-text notes are never published: they are unfiltered player text.
+    feedback: (({latestNotes, ...totals}) => totals)(feedbackSummary()),
   };
 }
 

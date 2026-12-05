@@ -10,14 +10,26 @@ function attachGateway(io, {rooms = new GameRooms(), limiter = new AttemptLimite
   const bindings = new Map();
   const roomSockets = new Map();
   const MAX_PAYLOAD = 512;
+  // Abuse limits. Home-network and loopback addresses are exempt so a family on
+  // one Wi-Fi network (or a local laptop server) is never limited.
+  const MAX_CONNECTIONS_PER_ADDRESS = 20;
+  const MAX_ROOMS_PER_ADDRESS = 3;
+  const EVENTS_PER_SECOND = 20, EVENT_BURST = 40, OVERFLOWS_BEFORE_DISCONNECT = 200;
+  const connectionsByIp = new Map();
+  const buzzTimers = new Map();
+  const buckets = new WeakMap();
   // Respect a verified reverse proxy (e.g. Render), otherwise use the direct socket IP.
+  // The proxy appends the address it saw, so only the right-most entry is trustworthy;
+  // entries to its left are whatever the client chose to send.
   function clientIp(socket) {
     const directIp = socket.handshake.address || socket.request.socket?.remoteAddress || 'unknown';
     if (!process.env.RENDER && process.env.TRUST_PROXY !== '1') return directIp;
     const forwarded = socket.handshake.headers?.['x-forwarded-for'] || socket.request.headers?.['x-forwarded-for'];
-    const first = typeof forwarded === 'string' ? forwarded.split(',')[0].trim() : '';
-    return isIP(first) ? first : directIp;
+    const last = typeof forwarded === 'string' ? forwarded.split(',').at(-1).trim() : '';
+    return isIP(last) ? last : directIp;
   }
+  const isLocalAddress = a => !a || a === 'unknown' || a === '::1' ||
+    /^(::ffff:)?(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.)|^(f[cd][0-9a-f]{2}|fe80):/i.test(a);
 
   function broadcast(code) {
     if (!rooms.rooms.has(code)) return;
@@ -59,8 +71,21 @@ function attachGateway(io, {rooms = new GameRooms(), limiter = new AttemptLimite
     if (!bound || (role && bound.role !== role)) throw new LobbyError('AUTH', 'Not connected to the correct room.');
     return bound.code;
   }
-  const wrap = (fn,maxPayload=512) => async (payload, callback) => {
+  const baseWrap = (socket, fn, maxPayload=512) => async (payload, callback) => {
     if (typeof callback !== 'function') return;
+    // Token bucket per connection: normal play sends a few events a second, a
+    // script hammering one event would otherwise re-broadcast full state each time.
+    let bucket = buckets.get(socket);
+    if (!bucket) buckets.set(socket, bucket = {tokens: EVENT_BURST, at: Date.now(), overflows: 0});
+    const now = Date.now();
+    bucket.tokens = Math.min(EVENT_BURST, bucket.tokens + (now - bucket.at) * EVENTS_PER_SECOND / 1000);
+    bucket.at = now;
+    if (bucket.tokens < 1) {
+      if (++bucket.overflows >= OVERFLOWS_BEFORE_DISCONNECT) socket.disconnect?.(true);
+      callback({ok: false, code: 'RATE', message: 'Slow down a little and try again.'});
+      return;
+    }
+    bucket.tokens -= 1;
     try {
       if (payload === null || typeof payload !== 'object' || Array.isArray(payload) || Buffer.byteLength(JSON.stringify(payload), 'utf8') > maxPayload) {
         throw new LobbyError('INPUT', 'Invalid request.');
@@ -73,11 +98,33 @@ function attachGateway(io, {rooms = new GameRooms(), limiter = new AttemptLimite
   };
 
   io.on('connection', socket => {
+    const wrap = (fn, maxPayload) => baseWrap(socket, fn, maxPayload);
+    const ip = clientIp(socket);
+    const open = (connectionsByIp.get(ip) || 0) + 1;
+    connectionsByIp.set(ip, open);
+    let counted = true;
+    const release = () => {
+      if (!counted) return;
+      counted = false;
+      const left = (connectionsByIp.get(ip) || 1) - 1;
+      if (left > 0) connectionsByIp.set(ip, left); else connectionsByIp.delete(ip);
+    };
+    if (open > MAX_CONNECTIONS_PER_ADDRESS && !isLocalAddress(ip)) {
+      release();
+      socket.emit('server:busy', {message: 'Too many connections from your network.'});
+      socket.disconnect?.(true);
+      return;
+    }
     socket.on('room:create', wrap(async () => {
       if (bindings.has(socket.id)) throw new LobbyError('AUTH', 'You already have a room.');
-      if (!limiter.allow(`${clientIp(socket)}:create`, 4)) throw new LobbyError('RATE', 'Too many new rooms. Wait one minute.');
+      if (!limiter.allow(`${ip}:create`, 4)) throw new LobbyError('RATE', 'Too many new rooms. Wait one minute.');
+      const local = isLocalAddress(ip);
+      if (!local && [...rooms.rooms.values()].filter(r => r.creatorIp === ip).length >= MAX_ROOMS_PER_ADDRESS) {
+        throw new LobbyError('RATE', 'Your network already has several rooms open. Close one first.');
+      }
       // QR generation is transactional: no orphan room on a failed encoder.
       const result = rooms.create(socket.id);
+      if (!local) rooms.rooms.get(result.code).creatorIp = ip;
       try {
         const link = joinUrl(socket.request, result.code);
         const qrDataUrl = await QRCode.toDataURL(link, {margin: 2, errorCorrectionLevel: 'M', width: 256, color: {dark: '#141A33', light: '#FFFFFFFF'}});
@@ -112,6 +159,12 @@ function attachGateway(io, {rooms = new GameRooms(), limiter = new AttemptLimite
     }
 
     socket.on('room:resume', wrap(async ({code, token, role}) => {
+      // Resume answers must not reveal which room codes exist, so it is rate
+      // limited and a missing room looks the same as a wrong token.
+      if (!limiter.allow(`${ip}:resume`, 60)) throw new LobbyError('RATE', 'Too many reconnect attempts. Wait one minute.');
+      try { rooms.find(code); } catch (_) {
+        throw new LobbyError('AUTH', role === 'host' ? 'Your host session is no longer available.' : 'Your seat is no longer available. Please join again.');
+      }
       const existing = bindings.get(socket.id);
       if (existing) {
         // D1: the same connection asking for the same seat again (for example a
@@ -198,7 +251,10 @@ function attachGateway(io, {rooms = new GameRooms(), limiter = new AttemptLimite
       const code=getBound(socket,'player');const state=rooms.inputGame(code,socket.id,value,roundKey);broadcast(code);
       // Settle a Buzzer collection window on time instead of waiting for the next sweep.
       const until=rooms.rooms.get(code)?.board?.showdown?.buzzWindowUntil;
-      if(until){const wait=Math.max(0,until-Date.now())+5;setTimeout(()=>{if(!rooms.rooms.has(code))return;const changed=rooms.sweep();if(changed.includes(code))broadcast(code);},wait).unref?.();}
+      // One pending settle per room, however many inputs arrive in the window.
+      if(until&&buzzTimers.get(code)!==until){buzzTimers.set(code,until);const wait=Math.max(0,until-Date.now())+5;setTimeout(()=>{if(buzzTimers.get(code)===until)buzzTimers.delete(code);if(!rooms.rooms.has(code))return;
+        // A sweep touches every room, so push every change it made, not just this room's.
+        for(const c of rooms.sweep()){if(rooms.rooms.has(c))broadcast(c);else io.to(c).emit('room:closed');}},wait).unref?.();}
       return {state};
     }));
     socket.on('game:draw', wrap(async ({points,roundKey}) => {
@@ -296,7 +352,7 @@ function attachGateway(io, {rooms = new GameRooms(), limiter = new AttemptLimite
       console.error(`[client error] ${who} | ${clip(report.where, 20)} | ${clip(report.message, 300)} | ${clip(report.source, 120)} | ${clip(report.agent, 120)}`);
     });
 
-    socket.on('disconnect', () => leaveBinding(socket));
+    socket.on('disconnect', () => { release(); leaveBinding(socket); });
   });
 
   const interval = setInterval(() => {

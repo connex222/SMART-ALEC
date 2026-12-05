@@ -40,7 +40,18 @@ app.use(express.static(publicDir, {
 app.use((req, res) => res.status(404).send('Not found'));
 
 const server = http.createServer(app);
-const io = new Server(server, {serveClient: true, pingTimeout: 120_000, transports: ['websocket', 'polling'], maxHttpBufferSize: 64 * 1024, connectionStateRecovery: {maxDisconnectionDuration: 30_000}});
+// Only pages served by this game (or the configured public address) may open a
+// game connection, so other websites cannot drive visitors' browsers as players.
+function sameSiteOrigin(req) {
+  const origin = req.headers.origin;
+  if (!origin) return true;
+  let host;
+  try { host = new URL(origin).host; } catch (_) { return false; }
+  const allowed = new Set([req.headers.host, req.headers['x-forwarded-host']].filter(Boolean).map(String));
+  try { if (process.env.SMART_ALEC_PUBLIC_URL) allowed.add(new URL(process.env.SMART_ALEC_PUBLIC_URL).host); } catch (_) { /* invalid URL is reported elsewhere */ }
+  return allowed.has(host);
+}
+const io = new Server(server, {allowRequest: (req, callback) => callback(null, sameSiteOrigin(req)), serveClient: true, pingTimeout: 120_000, transports: ['websocket', 'polling'], maxHttpBufferSize: 64 * 1024, connectionStateRecovery: {maxDisconnectionDuration: 30_000}});
 const rooms = new GameRooms();
 attachGateway(io, {QRCode, rooms});
 
@@ -51,6 +62,9 @@ function shutdown(signal) {
   storeReady.then(store => store.stop()).catch(() => {}).finally(() => process.exit(0));
   setTimeout(() => process.exit(0), 8000).unref();
 }
+// Log unexpected errors instead of silently losing every live room.
+process.on('uncaughtException', error => console.error('Unexpected error:', error));
+process.on('unhandledRejection', error => console.error('Unhandled promise rejection:', error));
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
 

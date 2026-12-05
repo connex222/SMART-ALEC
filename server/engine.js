@@ -216,7 +216,9 @@ function doRoll(room, now, rng) {
 
 function pickMove(room, index, now) {
   const g = b(room), p = player(room, g.activeId);
-  const opt = g.moveOptions[index];
+  // Only a real list position counts: names like "length" or "constructor"
+  // would otherwise resolve to array properties and corrupt the board.
+  const opt = Number.isInteger(index) && Array.isArray(g.moveOptions) && Object.hasOwn(g.moveOptions, index) ? g.moveOptions[index] : null;
   if (!opt) fail('OPTION', 'Pick one of the spaces shown.');
   const path = [];
   for (let s = 1; s <= opt.steps; s++) path.push(L.target(p.position, s, opt.dir));
@@ -599,7 +601,7 @@ function startSpecial(room, type, now, rng) {
 
 function chooseSpecial(room, index, now, rng) {
   const g = b(room), sp = g.special, p = player(room, g.activeId);
-  const opt = sp.options?.[index];
+  const opt = Number.isInteger(index) && Array.isArray(sp.options) && Object.hasOwn(sp.options, index) ? sp.options[index] : null;
   if (!opt) fail('OPTION', 'Pick one of the options.');
   sp.chosen = index;
   switch (sp.type) {
