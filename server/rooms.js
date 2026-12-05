@@ -14,6 +14,16 @@ const MAX_PLAYERS = 8;
 const MIN_PLAYERS = 2;
 const LOBBY_GRACE_MS = 60 * 60_000;
 const EMPTY_ROOM_TTL_MS = 60 * 60_000;
+// A room nobody ever joined, whose TV has gone, is freed much sooner.
+const UNJOINED_ROOM_TTL_MS = 10 * 60_000;
+// Invisible and direction-control characters let a name look identical to
+// another player's. They are removed; joiners inside emoji sequences stay.
+const HIDDEN_CHARS = /[\p{Cf}\p{Co}\p{Cn}]/gu;
+function stripHidden(text) {
+  return text.replace(HIDDEN_CHARS, (ch, at, all) => ch === '\u200D'
+    && /\p{Extended_Pictographic}\uFE0F?$/u.test(all.slice(0, at))
+    && /^\p{Extended_Pictographic}/u.test(all.slice(at + 1)) ? ch : '');
+}
 const MAX_ROOMS = 500;
 const SETTINGS = Object.freeze({
   guidedIntros: v => typeof v === 'boolean',
@@ -35,7 +45,7 @@ class LobbyError extends Error {
 }
 function assert(condition, code, message) { if (!condition) throw new LobbyError(code, message); }
 function normalizeName(value) {
-  const name = String(value || '').normalize('NFKC').replace(/[\u0000-\u001f\u007f<>]/g, '').replace(/\s+/g, ' ').trim();
+  const name = stripHidden(String(value || '').normalize('NFKC')).replace(/[\u0000-\u001f\u007f<>]/g, '').replace(/\s+/g, ' ').trim();
   assert(name.length >= 1 && name.length <= 16, 'NAME', 'Use a name of 1 to 16 characters.');
   return name;
 }
@@ -297,6 +307,14 @@ class GameRooms {
   sweep() {
     const changed = [];
     for (const room of this.rooms.values()) {
+      // One room's bug must never stop every other room's clock.
+      try { this.sweepRoom(room, changed); } catch (error) { console.error(`Room ${room.code} sweep failed:`, error); }
+    }
+    return [...new Set(changed)];
+  }
+
+  sweepRoom(room, changed) {
+    {
       if (room.vipOfflineSince != null && this.now() - room.vipOfflineSince >= 30_000) {
         const candidate = room.players.find(p => p.socketId && p.id !== room.vipId);
         if (candidate) { room.vipId = candidate.id; room.vipOfflineSince = null; changed.push(room.code); }
@@ -306,9 +324,9 @@ class GameRooms {
       if (!room.players.some(p => p.id === room.vipId)) { room.vipId = room.players.find(p => p.socketId)?.id || null; room.vipOfflineSince = null; }
       if (room.players.length !== oldLength) changed.push(room.code);
       if (engine.tick(room, this.now(), this.randomInt)) changed.push(room.code);
-      if (!room.hostSocketId && this.now() - room.updatedAt > EMPTY_ROOM_TTL_MS) { this.rooms.delete(room.code); changed.push(room.code); }
+      const ttl = room.players.length ? EMPTY_ROOM_TTL_MS : UNJOINED_ROOM_TTL_MS;
+      if (!room.hostSocketId && this.now() - room.updatedAt > ttl) { this.rooms.delete(room.code); changed.push(room.code); }
     }
-    return [...new Set(changed)];
   }
 }
 

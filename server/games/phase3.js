@@ -118,13 +118,16 @@ function nextRound(room,now,rng=crypto.randomInt){
    const icons=[];for(let i=0;i<3;i++)icons.push(pool.splice(rng(pool.length),1)[0]);
    // Showtime ramps the number of objects, not just the timer. Classic keeps 36.
    const total=room.settings.rules==='showtime'?Math.min(36,6+m.round*6):36;
-   const first= Math.floor(total/3),second=Math.floor(total/3);
+   // Random split, so the answer cannot be worked out from the total alone.
+   const spread=Math.max(0,Math.floor(total/4));
+   const base=Math.floor(total/3)-Math.floor(spread/2);
+   const first=base+rng(spread+1),second=base+rng(spread+1);
    const counts=[first,second,total-first-second];
    const target=rng(3),count=counts[target];
    m.secret={count,targetIcon:icons[target]};m.phase='flash';m.openAt=now+Math.max(1250,3000-(m.round-1)*350);m.deadline=m.openAt+Math.round(Math.max(5200,8500-(m.round-1)*500)*relaxed);
    m.question=room.settings.rules==='showtime'?'MEMORISE ALL THREE SYMBOLS — THE TARGET IS A SURPRISE!':`COUNT THE ${icons[target]} SYMBOLS ON THE TV!`;
    m.privateTv={count,icon:icons[0],distractor:icons[1],icons,counts,total,seed:rng(1000000)};
-   m.display={flashEndsAt:m.openAt,targetIcon:room.settings.rules==='showtime'?null:icons[target],difficulty:m.round,objectTotal:total};break;
+   m.display={flashEndsAt:m.openAt,targetIcon:room.settings.rules==='showtime'?null:icons[target],difficulty:m.round};break;
  }
  case 'odd-spot':{
    const index=rng(36),level=m.round;
