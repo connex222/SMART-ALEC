@@ -458,7 +458,7 @@
     $('host-continue').hidden = board.paused || !(board.awaitingStart || board.chat);
     $('host-continue').textContent = board.awaitingStart ? 'Start activity' : 'Next turn';
     $('panel').inert = board.paused;
-    $('game-banner').textContent = board.paused ? 'Game on hold.' : board.awaitingStart ? 'Read the rules together. The host starts the activity.' : '';
+    $('game-banner').textContent = board.paused ? 'Game on hold.' : board.awaitingStart ? briefingText(board) : '';
     // The 🍺 heckle only in Pub mode.
     $('heckle-bar').querySelectorAll('.heckle-btn')[4].hidden = !state.settings.pubMode;
     if (['minigame', 'showdown'].includes(state.board.step)) { renderNoggin(); return; }
@@ -490,6 +490,16 @@
     t.classList.toggle('low', left < 5000);
   }
   setInterval(tickTimer, 250);
+  // First-time briefings: say who starts it, and when it starts by itself.
+  function briefingText(board) {
+    const secs = board.briefingUntil ? Math.max(0, Math.ceil((board.briefingUntil - SA.now()) / 1000)) : 0;
+    const who = state.vipId === state.you ? 'Read the rules on the TV, then tap Start activity.' : 'Read the rules on the TV. Waiting for the host to start…';
+    return secs ? `${who} Starts by itself in ${secs}s.` : who;
+  }
+  setInterval(() => {
+    const board = state?.board;
+    if (board && state.phase === 'board' && board.awaitingStart && !board.paused && !$('view-game').hidden) $('game-banner').textContent = briefingText(board);
+  }, 500);
 
   function renderOver() {
     show('over');

@@ -35,6 +35,9 @@ const T = Object.freeze({
   PREDICT: 12000, FINAL_FULL: 60000, FINAL_QUICK: 40000, FINAL_RESULT: 5500, TURN_END: 1800,
   // Everyone else's last chance to play along once the active player has answered.
   ALONG_LAST: 12000,
+  // A first-time briefing waits for the host, but starts by itself after this long
+  // (scaled by the pace) so a game never sits idle when nobody presses Start.
+  BRIEFING: 120000,
   // Reading time before the options and the clock appear: a base plus a little per word.
   READ_BASE: 2000, READ_PER_WORD: 300, READ_MIN: 3000, READ_MAX: 12000,
   // "Allow it?" vote on a typed answer that was marked wrong.
@@ -659,7 +662,7 @@ function startMinigame(room, now, rng) {
   const category = MINI_CATEGORIES[rng(MINI_CATEGORIES.length)];
   g.seenGames = g.seenGames || [];
   (category === 'speed' || category === 'brain' ? phase3 : phase4).start(room, category, now, rng);
-  holdFirstBriefing(room, g.minigame.id);
+  holdFirstBriefing(room, g.minigame.id, now);
   g.seenGames.push(g.minigame.id); g.lastGame = g.minigame.id;
   g.question = null;
   g.version += 1;
@@ -670,7 +673,7 @@ function startShowdown(room, opponentId, now, rng) {
   syncSparks(room);
   g.landing = NOGGIN_KINDS[rng(NOGGIN_KINDS.length)];
   phase5.start(room, 'corner', now, opponentId, rng);
-  holdFirstBriefing(room, g.showdown.kind);
+  holdFirstBriefing(room, g.showdown.kind, now);
   g.version += 1;
   banner(room, `Showdown: ${g.showdown.title}! ${nameOf(room, g.activeId)} v ${nameOf(room, opponentId)}.`, 'big');
 }
@@ -706,12 +709,13 @@ function finishNoggin(room, now, winners, game, kind) {
 }
 const finishMinigameFor = game => (room, now, text, winners) => finishNoggin(room, now, winners, game, 'minigame');
 const finishShowdownFor = game => (room, now, text, winners) => finishNoggin(room, now, winners, game, 'showdown');
-function holdFirstBriefing(room, id) {
+function holdFirstBriefing(room, id, now) {
   const g = room.board;
   g.briefedGames ||= [];
   if (!room.settings.guidedIntros || g.briefedGames.includes(id)) return;
   g.briefedGames.push(id);
   g.awaitingStart = true;
+  g.briefingUntil = now + Math.round(T.BRIEFING * pace(room).slow);
 }
 
 function startActivity(room, now) {
@@ -727,12 +731,17 @@ function startActivity(room, now) {
   }
   g.deadline = m.deadline;
   g.awaitingStart = false;
+  g.briefingUntil = null;
   nogginTick(room, now, crypto.randomInt);
   g.version++;
 }
 
 function nogginTick(room, now, rng) {
-  if (room.board.awaitingStart) return false;
+  if (room.board.awaitingStart) {
+    if (!Number.isFinite(room.board.briefingUntil) || now < room.board.briefingUntil) return false;
+    startActivity(room, now);
+    return true;
+  }
   const g = b(room);
   if (g.step === 'showdown' && g.showdown) return phase5.tick(room, now, finishShowdownFor(g.showdown)) || false;
   if (g.step === 'minigame' && g.minigame) {
@@ -762,13 +771,13 @@ function debugStart(room, what, now = Date.now(), rng = crypto.randomInt) {
     g.landing = kinds[what];
     const other = room.players.find(p => p.id !== g.activeId);
     phase5.start(room, 'corner', now, other.id, rng);
-    holdFirstBriefing(room, what);
+    holdFirstBriefing(room, what, now);
     return;
   }
   const spec = phase3.SPECS[what] || phase4.SPECS[what];
   if (!spec) fail('GAME', 'Unknown game.');
   (phase4.SPECS[what] ? phase4 : phase3).start(room, spec.category, now, rng, what);
-  holdFirstBriefing(room, what);
+  holdFirstBriefing(room, what, now);
 }
 function cheer(room, id, targetId) { return phase5.cheer(room, id, targetId); }
 function decideBid(room, accept, now = Date.now()) {
@@ -1019,6 +1028,7 @@ function hostResume(room, now) {
   const delta = Math.max(0, now - g.pausedAt);
   if (g.remaining != null) g.deadline = now + g.remaining;
   if (g.timeLimitAt) g.timeLimitAt += delta;
+  if (Number.isFinite(g.briefingUntil)) g.briefingUntil += delta;
   // NOGGIN games keep their own clocks: move every one of them on by the pause.
   const move = (obj, key) => { if (obj && Number.isFinite(obj[key])) obj[key] += delta; };
   for (const key of ['deadline', 'hardStop', 'openAt', 'startedAt', 'buzzWindowUntil']) move(g.showdown, key);
@@ -1091,7 +1101,7 @@ function publicBoard(room, forTv = false, viewerId = null) {
     step: g.step, version: g.version, turnNo: g.turnNo, startedAt: g.startedAt, activeId: g.activeId,
     chat: g.step === 'turnEnd' && g.chat ? {ready: g.chat.ready.length, needed: readyNeeded(room), mine: Boolean(viewerId && g.chat.ready.includes(viewerId))} : null,
     deadline: g.deadline, stepStartedAt: g.stepStartedAt, paused: Number.isFinite(g.pausedAt), pauseKind: g.pauseKind || null, remaining: g.remaining ?? null,
-    awaitingStart: Boolean(g.awaitingStart), timeLimitAt: g.timeLimitAt, required: required(room),
+    awaitingStart: Boolean(g.awaitingStart), briefingUntil: g.awaitingStart ? g.briefingUntil ?? null : null, timeLimitAt: g.timeLimitAt, required: required(room),
     canFinal: g.step === 'turn' && active && active.tokens.length >= required(room),
     dice: g.dice, moveOptions: g.moveOptions, move: g.move, landed: g.landed || null,
     question: publicQuestion(room, viewerId),
