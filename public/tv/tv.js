@@ -587,7 +587,10 @@
         const start = el('button', 'btn btn-gold', 'Start activity');
         start.disabled = b.paused;
         start.addEventListener('click', () => send('game:start-activity'));
-        card.querySelector('.card-body')?.appendChild(start);
+        const note = el('p', 'briefing-note', '');
+        note.dataset.briefingUntil = b.briefingUntil || '';
+        card.querySelector('.card-body')?.append(start, note);
+        briefingCountdown();
       }
       const duel = b.showdown;
       if (duel?.kind === 'bid' && duel.phase === 'review') {
@@ -764,6 +767,16 @@
     if (b.step === 'final' && secs === 15 && hurrySaid !== b.deadline) { hurrySaid = b.deadline; AlecVoice.say('final-hurry', {interrupt: true}); }
   }
   setInterval(tickTimer, 200);
+  // First-time briefings: tell the room the host starts it, or it starts by itself.
+  function briefingCountdown() {
+    const note = document.querySelector('[data-briefing-until]');
+    if (!note) return;
+    const until = Number(note.dataset.briefingUntil);
+    const secs = until ? Math.max(0, Math.ceil((until - SA.now()) / 1000)) : 0;
+    note.textContent = state?.board?.paused ? 'Read the rules together. Paused.'
+      : secs ? `Read the rules together. Press Start activity (or the host can tap it on their phone); it starts by itself in ${secs}s.` : 'Read the rules together. Starting…';
+  }
+  setInterval(briefingCountdown, 500);
 
   /* ---------- sounds from state changes ---------- */
   function sounds(b, old) {

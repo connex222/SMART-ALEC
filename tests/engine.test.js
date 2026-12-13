@@ -560,6 +560,28 @@ test('a first briefing waits for the host and preserves the full activity clock'
   }
 });
 
+test('a first briefing starts by itself if nobody presses Start, and the wait pauses with the game', () => {
+  for (const id of ['close-call','buzzer']) {
+    const r = room(4, {timerSpeed:'sociable',guidedIntros:true});
+    const now = toTurn(r);
+    engine.debugStart(r,id,now,seq());
+    const until = r.board.briefingUntil;
+    assert.equal(until, now + engine.T.BRIEFING * engine.PACE.sociable.slow);
+    assert.equal(engine.publicBoard(r,true).briefingUntil, until);
+    engine.hostPause(r,until-1000);
+    engine.tick(r,until+5000);
+    assert.equal(r.board.awaitingStart,true);
+    engine.hostResume(r,until+60000);
+    engine.tick(r,until+60000);
+    assert.equal(r.board.awaitingStart,true);
+    engine.tick(r,until+61000);
+    assert.equal(r.board.awaitingStart,false);
+    const game = r.board.minigame || r.board.showdown;
+    assert.ok(game.deadline > until+61000);
+    assert.equal(engine.publicBoard(r,true).briefingUntil, null);
+  }
+});
+
 test('a sleeping phone resumes its original lobby seat after 45 minutes and mid-game after two hours', () => {
   const {GameRooms} = require('../server/rooms');
   let clock = 10000;

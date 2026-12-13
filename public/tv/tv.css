@@ -112,6 +112,7 @@ body.tv { overflow: hidden; background: #0B0F22; }
 .card-body { padding: 36px 48px 44px; }
 .q-text { font-family: var(--display); font-size: 54px; line-height: 1.18; margin: 0 0 30px; }
 .q-mode { font-size: 28px; margin: -10px 0 26px; opacity: .8; }
+.briefing-note { font-size: 28px; margin: 14px 0 0; opacity: .85; }
 .opts { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
 .opt { display: flex; align-items: center; gap: 18px; background: #fff; border: var(--outline); border-radius: 20px; padding: 16px 22px; font-size: 36px; min-height: 96px; }
 .opt .letter { flex: none; width: 60px; height: 60px; border-radius: 50%; border: var(--outline); display: grid; place-items: center; font-family: var(--display); background: var(--gold); }
